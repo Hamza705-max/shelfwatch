@@ -8,9 +8,9 @@ AI-powered retail stock tracker for small shops. Track inventory, spot low stock
 
 ## Demo
 
-Deploy to [Vercel](https://vercel.com) for a live demo link, then add it here:
+**Live repo:** [github.com/Hamza705-max/shelfwatch](https://github.com/Hamza705-max/shelfwatch)
 
-`https://your-shelfwatch-demo.vercel.app`
+Deploy to [Vercel](https://vercel.com) for a live demo — import the repo and deploy in one click.
 
 ## Features
 
