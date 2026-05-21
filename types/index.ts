@@ -49,4 +49,24 @@ export interface InventoryStats {
   lowStockCount: number;
   inventoryValue: number;
   outOfStockCount: number;
+  healthyCount: number;
+  totalUnits: number;
+}
+
+export type SortOption =
+  | "name-asc"
+  | "name-desc"
+  | "quantity-asc"
+  | "quantity-desc"
+  | "price-asc"
+  | "price-desc"
+  | "urgency";
+
+export type StockFilter = "all" | "low" | "out" | "healthy";
+
+export type ViewMode = "grid" | "list";
+
+export interface AppSettings {
+  defaultLowStockThreshold: number;
+  onboardingComplete: boolean;
 }

@@ -12,6 +12,7 @@ import {
   SelectValue,
 } from "@/components/ui/select";
 import { PLACEHOLDER_IMAGES, DEFAULT_LOW_STOCK_THRESHOLD } from "@/lib/constants";
+import { useProducts } from "@/hooks/use-products";
 import { CATEGORIES, type Category, type Product, type ProductInput } from "@/types";
 
 interface ProductFormProps {
@@ -31,6 +32,7 @@ const emptyForm: ProductInput = {
 };
 
 export function ProductForm({ product, onSubmit, onCancel }: ProductFormProps) {
+  const { settings } = useProducts();
   const [form, setForm] = useState<ProductInput>(emptyForm);
 
   useEffect(() => {
@@ -45,9 +47,13 @@ export function ProductForm({ product, onSubmit, onCancel }: ProductFormProps) {
         averageDailySales: product.averageDailySales,
       });
     } else {
-      setForm(emptyForm);
+      setForm({
+        ...emptyForm,
+        lowStockThreshold:
+          settings.defaultLowStockThreshold || DEFAULT_LOW_STOCK_THRESHOLD,
+      });
     }
-  }, [product]);
+  }, [product, settings.defaultLowStockThreshold]);
 
   const handleCategoryChange = (category: Category) => {
     setForm((f) => ({

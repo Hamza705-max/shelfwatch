@@ -3,12 +3,17 @@
 import { Toaster } from "sonner";
 import { ThemeProvider } from "@/components/theme-provider";
 import { AppShell } from "@/components/layout/app-shell";
+import { ProductsProvider } from "@/context/products-context";
+import { WelcomeDialog } from "@/components/onboarding/welcome-dialog";
 
 export function Providers({ children }: { children: React.ReactNode }) {
   return (
     <ThemeProvider attribute="class" defaultTheme="system" enableSystem>
-      <AppShell>{children}</AppShell>
-      <Toaster richColors position="top-right" closeButton />
+      <ProductsProvider>
+        <AppShell>{children}</AppShell>
+        <WelcomeDialog />
+        <Toaster richColors position="top-right" closeButton />
+      </ProductsProvider>
     </ThemeProvider>
   );
 }

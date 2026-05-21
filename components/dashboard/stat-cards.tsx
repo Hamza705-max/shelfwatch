@@ -2,6 +2,7 @@
 
 import {
   AlertTriangle,
+  Boxes,
   DollarSign,
   Package,
   TrendingDown,
@@ -44,22 +45,31 @@ const cards = [
     getValue: (s: InventoryStats) => formatCurrency(s.inventoryValue),
     description: "Total stock worth",
   },
-  {
-    key: "out",
-    title: "Out of Stock",
-    icon: TrendingDown,
-    glow: "stat-glow-red",
-    iconBg: "bg-red-500/10 text-red-600 dark:text-red-400",
-    getValue: (s: InventoryStats) => s.outOfStockCount.toString(),
-    description: "Restock now",
-  },
+    {
+      key: "out",
+      title: "Out of Stock",
+      icon: TrendingDown,
+      glow: "stat-glow-red",
+      iconBg: "bg-red-500/10 text-red-600 dark:text-red-400",
+      getValue: (s: InventoryStats) => s.outOfStockCount.toString(),
+      description: "Restock now",
+    },
+    {
+      key: "units",
+      title: "Total Units",
+      icon: Boxes,
+      glow: "stat-glow-emerald",
+      iconBg: "bg-teal-500/10 text-teal-600 dark:text-teal-400",
+      getValue: (s: InventoryStats) => s.totalUnits.toString(),
+      description: "Items on shelves",
+    },
 ] as const;
 
 export function StatCards({ stats, loaded }: StatCardsProps) {
   if (!loaded) {
     return (
-      <div className="grid gap-4 sm:grid-cols-2 xl:grid-cols-4">
-        {Array.from({ length: 4 }).map((_, i) => (
+      <div className="grid gap-3 grid-cols-2 lg:grid-cols-3 xl:grid-cols-5">
+        {Array.from({ length: 5 }).map((_, i) => (
           <Card key={i} className="overflow-hidden">
             <CardContent className="flex gap-4 p-5">
               <Skeleton className="h-12 w-12 shrink-0 rounded-xl skeleton-shimmer" />
@@ -75,7 +85,7 @@ export function StatCards({ stats, loaded }: StatCardsProps) {
   }
 
   return (
-    <div className="grid gap-4 sm:grid-cols-2 xl:grid-cols-4">
+    <div className="grid gap-3 grid-cols-2 lg:grid-cols-3 xl:grid-cols-5 sm:gap-4">
       {cards.map((card, i) => (
         <Card
           key={card.key}

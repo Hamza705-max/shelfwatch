@@ -5,6 +5,7 @@ import { MoreVertical, Pencil, Trash2 } from "lucide-react";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent } from "@/components/ui/card";
+import { StockAdjuster } from "@/components/products/stock-adjuster";
 import {
   Dialog,
   DialogContent,
@@ -22,11 +23,19 @@ import type { ProductInput } from "@/types";
 
 interface ProductCardProps {
   product: Product;
+  onOpen: () => void;
   onUpdate: (id: string, data: ProductInput) => void;
   onDelete: (id: string) => void;
+  onAdjust: (id: string, delta: number) => void;
 }
 
-export function ProductCard({ product, onUpdate, onDelete }: ProductCardProps) {
+export function ProductCard({
+  product,
+  onOpen,
+  onUpdate,
+  onDelete,
+  onAdjust,
+}: ProductCardProps) {
   const [editOpen, setEditOpen] = useState(false);
   const [deleteOpen, setDeleteOpen] = useState(false);
   const [menuOpen, setMenuOpen] = useState(false);
@@ -50,72 +59,86 @@ export function ProductCard({ product, onUpdate, onDelete }: ProductCardProps) {
 
   return (
     <>
-      <Card className="group overflow-hidden border-border/50 hover:border-primary/30 hover:shadow-xl hover:shadow-primary/5">
-        <div className="relative aspect-[5/4] overflow-hidden bg-muted">
+      <Card className="group relative overflow-hidden border-border/50 hover:border-primary/30 hover:shadow-xl hover:shadow-primary/5">
+        <button
+          type="button"
+          className="relative block w-full aspect-[5/4] overflow-hidden bg-muted text-left"
+          onClick={onOpen}
+        >
           <Image
             src={product.image || PLACEHOLDER_IMAGES.Other}
             alt={product.name}
             fill
-            className="object-cover transition-transform duration-500 group-hover:scale-110"
-            sizes="(max-width: 768px) 100vw, (max-width: 1200px) 50vw, 33vw"
+            className="object-cover transition-transform duration-500 group-hover:scale-105"
+            sizes="(max-width: 640px) 100vw, (max-width: 1024px) 50vw, 25vw"
             unoptimized
           />
-          <div className="absolute inset-0 bg-gradient-to-t from-black/70 via-black/20 to-transparent" />
+          <div className="absolute inset-0 bg-gradient-to-t from-black/75 via-black/20 to-transparent" />
           {low && (
-            <Badge
-              variant="destructive"
-              className="absolute left-3 top-3 shadow-lg"
-            >
+            <Badge variant="destructive" className="absolute left-3 top-3">
               Low stock
             </Badge>
           )}
-          <div className="absolute bottom-3 left-3 right-3">
+          <div className="absolute bottom-3 left-3 right-12">
             <Badge
               variant="secondary"
-              className="mb-2 bg-white/20 text-white backdrop-blur-sm border-0"
+              className="mb-1.5 bg-white/20 text-white border-0 text-[10px]"
             >
               {product.category}
             </Badge>
-            <h3 className="font-semibold text-white drop-shadow-sm line-clamp-1">
+            <h3 className="font-semibold text-white line-clamp-2 text-sm sm:text-base">
               {product.name}
             </h3>
           </div>
-          <div className="absolute right-3 top-3" ref={menuRef}>
-            <Button
-              variant="secondary"
-              size="icon"
-              className="h-8 w-8 rounded-lg bg-white/90 text-foreground shadow-md opacity-0 transition-opacity group-hover:opacity-100"
-              onClick={() => setMenuOpen(!menuOpen)}
-            >
-              <MoreVertical className="h-4 w-4" />
-            </Button>
-            {menuOpen && (
-              <div className="absolute right-0 top-10 z-10 min-w-[130px] rounded-xl border bg-popover p-1.5 shadow-xl animate-in zoom-in-95">
-                <button
-                  className="flex w-full items-center gap-2 rounded-lg px-3 py-2 text-sm font-medium hover:bg-accent"
-                  onClick={() => {
-                    setMenuOpen(false);
-                    setEditOpen(true);
-                  }}
-                >
-                  <Pencil className="h-3.5 w-3.5" /> Edit
-                </button>
-                <button
-                  className="flex w-full items-center gap-2 rounded-lg px-3 py-2 text-sm font-medium text-destructive hover:bg-destructive/10"
-                  onClick={() => {
-                    setMenuOpen(false);
-                    setDeleteOpen(true);
-                  }}
-                >
-                  <Trash2 className="h-3.5 w-3.5" /> Delete
-                </button>
-              </div>
-            )}
-          </div>
+        </button>
+        <div className="absolute right-3 top-3 z-10" ref={menuRef}>
+          <Button
+            variant="secondary"
+            size="icon"
+            className="h-9 w-9 rounded-lg bg-white/90 shadow-md"
+            onClick={(e) => {
+              e.stopPropagation();
+              setMenuOpen(!menuOpen);
+            }}
+          >
+            <MoreVertical className="h-4 w-4" />
+          </Button>
+          {menuOpen && (
+            <div className="absolute right-0 top-11 z-20 min-w-[130px] rounded-xl border bg-popover p-1.5 shadow-xl">
+              <button
+                className="flex w-full items-center gap-2 rounded-lg px-3 py-2 text-sm font-medium hover:bg-accent"
+                onClick={() => {
+                  setMenuOpen(false);
+                  onOpen();
+                }}
+              >
+                View details
+              </button>
+              <button
+                className="flex w-full items-center gap-2 rounded-lg px-3 py-2 text-sm font-medium hover:bg-accent"
+                onClick={() => {
+                  setMenuOpen(false);
+                  setEditOpen(true);
+                }}
+              >
+                <Pencil className="h-3.5 w-3.5" /> Edit
+              </button>
+              <button
+                className="flex w-full items-center gap-2 rounded-lg px-3 py-2 text-sm font-medium text-destructive hover:bg-destructive/10"
+                onClick={() => {
+                  setMenuOpen(false);
+                  setDeleteOpen(true);
+                }}
+              >
+                <Trash2 className="h-3.5 w-3.5" /> Delete
+              </button>
+            </div>
+          )}
         </div>
+
         <CardContent className="space-y-3 p-4">
-          <div className="flex items-center justify-between">
-            <span className="text-xl font-bold text-primary">
+          <div className="flex items-center justify-between gap-2">
+            <span className="text-lg font-bold text-primary">
               {formatCurrency(product.price)}
             </span>
             <Badge
@@ -127,37 +150,31 @@ export function ProductCard({ product, onUpdate, onDelete }: ProductCardProps) {
                     : "success"
               }
             >
-              {prediction.daysRemaining}d left
+              {prediction.daysRemaining}d
             </Badge>
           </div>
-          <div>
-            <div className="mb-1 flex justify-between text-xs">
-              <span className="text-muted-foreground">Stock level</span>
-              <span className="font-semibold">{product.quantity} units</span>
-            </div>
-            <div className="h-2 overflow-hidden rounded-full bg-muted">
-              <div
-                className={cn(
-                  "h-full rounded-full transition-all duration-500",
-                  low ? "bg-amber-500" : "bg-primary"
-                )}
-                style={{ width: `${stockPercent}%` }}
-              />
-            </div>
+          <div className="h-1.5 overflow-hidden rounded-full bg-muted">
+            <div
+              className={cn(
+                "h-full rounded-full transition-all",
+                low ? "bg-amber-500" : "bg-primary"
+              )}
+              style={{ width: `${stockPercent}%` }}
+            />
           </div>
-          <p className="text-xs text-muted-foreground line-clamp-2 leading-relaxed">
-            {prediction.message}
-          </p>
+          <StockAdjuster
+            size="sm"
+            quantity={product.quantity}
+            onAdjust={(d) => onAdjust(product.id, d)}
+            className="justify-center"
+          />
         </CardContent>
       </Card>
 
       <Dialog open={editOpen} onOpenChange={setEditOpen}>
-        <DialogContent className="sm:max-w-md">
+        <DialogContent className="sm:max-w-md max-h-[90vh] overflow-y-auto">
           <DialogHeader>
             <DialogTitle>Edit product</DialogTitle>
-            <DialogDescription>
-              Update inventory for {product.name}
-            </DialogDescription>
           </DialogHeader>
           <ProductForm
             product={product}
@@ -175,7 +192,7 @@ export function ProductCard({ product, onUpdate, onDelete }: ProductCardProps) {
           <DialogHeader>
             <DialogTitle>Delete product?</DialogTitle>
             <DialogDescription>
-              Remove {product.name} from inventory. This cannot be undone.
+              Remove {product.name} from inventory.
             </DialogDescription>
           </DialogHeader>
           <div className="flex justify-end gap-2">

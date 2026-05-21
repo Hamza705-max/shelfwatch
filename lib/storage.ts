@@ -1,5 +1,5 @@
-import type { Activity, Product } from "@/types";
-import { STORAGE_KEYS } from "./constants";
+import type { Activity, AppSettings, Product } from "@/types";
+import { DEFAULT_LOW_STOCK_THRESHOLD, STORAGE_KEYS } from "./constants";
 
 function safeParse<T>(raw: string | null, fallback: T): T {
   if (!raw) return fallback;
@@ -9,6 +9,11 @@ function safeParse<T>(raw: string | null, fallback: T): T {
     return fallback;
   }
 }
+
+const defaultSettings: AppSettings = {
+  defaultLowStockThreshold: DEFAULT_LOW_STOCK_THRESHOLD,
+  onboardingComplete: false,
+};
 
 export function getProducts(): Product[] {
   if (typeof window === "undefined") return [];
@@ -31,7 +36,7 @@ export function getActivities(): Activity[] {
 }
 
 export function saveActivities(activities: Activity[]): void {
-  const trimmed = activities.slice(0, 50);
+  const trimmed = activities.slice(0, 100);
   localStorage.setItem(STORAGE_KEYS.activities, JSON.stringify(trimmed));
 }
 
@@ -45,6 +50,15 @@ export function addActivity(activity: Omit<Activity, "id" | "timestamp">): void 
   saveActivities([entry, ...activities]);
 }
 
+export function getSettings(): AppSettings {
+  if (typeof window === "undefined") return defaultSettings;
+  return { ...defaultSettings, ...safeParse(localStorage.getItem(STORAGE_KEYS.settings), defaultSettings) };
+}
+
+export function saveSettings(settings: AppSettings): void {
+  localStorage.setItem(STORAGE_KEYS.settings, JSON.stringify(settings));
+}
+
 export function isSeeded(): boolean {
   if (typeof window === "undefined") return true;
   return localStorage.getItem(STORAGE_KEYS.seeded) === "true";
@@ -52,4 +66,8 @@ export function isSeeded(): boolean {
 
 export function markSeeded(): void {
   localStorage.setItem(STORAGE_KEYS.seeded, "true");
+}
+
+export function clearAllData(): void {
+  Object.values(STORAGE_KEYS).forEach((key) => localStorage.removeItem(key));
 }
