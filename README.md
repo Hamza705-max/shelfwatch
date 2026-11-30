@@ -4,7 +4,7 @@ Inventory management for small shops, spaza shops, convenience stores and
 independent retailers. Track stock, record sales and deliveries, and get
 restocking forecasts based on your real sales history.
 
-**Repo:** [github.com/Hamza705-max/shelfwatch](https://github.com/Hamza705-max/shelfwatch)
+**Live:** https://shelfwatch.hamza-shelfwatch.workers.dev · **API:** https://shelfwatch-api.hamza-shelfwatch.workers.dev · **Repo:** [github.com/Hamza705-max/shelfwatch](https://github.com/Hamza705-max/shelfwatch)
 
 ## Pages
 
@@ -67,6 +67,12 @@ To use the Cloudflare backend, add to `.env.local`:
 ```
 NEXT_PUBLIC_API_URL=https://shelfwatch-api.<subdomain>.workers.dev
 ```
+
+## Deploying
+
+The web app is a static export (`output: "export"`) served from Cloudflare;
+see [site/README.md](site/README.md). The API is a separate Worker; see
+[worker/README.md](worker/README.md).
 
 ## Tech stack
 
