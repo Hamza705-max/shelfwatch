@@ -2,37 +2,35 @@ import { cva, type VariantProps } from "class-variance-authority";
 import { cn } from "@/lib/utils";
 
 const badgeVariants = cva(
-  "inline-flex items-center rounded-full border px-2.5 py-0.5 text-xs font-semibold transition-colors",
+  "inline-flex items-center gap-1 whitespace-nowrap rounded-full border px-2 py-0.5 text-[11.5px] font-medium leading-4",
   {
     variants: {
-      variant: {
-        default:
-          "border-transparent bg-primary text-primary-foreground shadow",
-        secondary:
-          "border-transparent bg-secondary text-secondary-foreground",
-        destructive:
-          "border-transparent bg-destructive text-destructive-foreground shadow",
-        outline: "text-foreground",
-        warning:
-          "border-transparent bg-amber-500/15 text-amber-700 dark:text-amber-400",
-        success:
-          "border-transparent bg-emerald-500/15 text-emerald-700 dark:text-emerald-400",
+      tone: {
+        neutral: "border-border bg-muted text-muted-foreground",
+        critical: "border-critical-border bg-critical-soft text-critical",
+        warning: "border-warning-border bg-warning-soft text-warning",
+        success: "border-success-border bg-success-soft text-success",
+        primary: "border-transparent bg-primary-soft text-primary-soft-foreground",
+        outline: "border-border-strong/70 bg-transparent text-muted-foreground",
       },
     },
-    defaultVariants: {
-      variant: "default",
-    },
+    defaultVariants: { tone: "neutral" },
   }
 );
 
 export interface BadgeProps
-  extends React.HTMLAttributes<HTMLDivElement>,
-    VariantProps<typeof badgeVariants> {}
+  extends React.HTMLAttributes<HTMLSpanElement>,
+    VariantProps<typeof badgeVariants> {
+  dot?: boolean;
+}
 
-function Badge({ className, variant, ...props }: BadgeProps) {
+export function Badge({ className, tone, dot, children, ...props }: BadgeProps) {
   return (
-    <div className={cn(badgeVariants({ variant }), className)} {...props} />
+    <span className={cn(badgeVariants({ tone }), className)} {...props}>
+      {dot && <span className="size-1.5 rounded-full bg-current" aria-hidden />}
+      {children}
+    </span>
   );
 }
 
-export { Badge, badgeVariants };
+export { badgeVariants };

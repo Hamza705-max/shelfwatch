@@ -2,62 +2,47 @@
 
 import Link from "next/link";
 import { usePathname } from "next/navigation";
-import {
-  LayoutDashboard,
-  Package,
-  Bell,
-  BarChart3,
-  Settings,
-} from "lucide-react";
+import { useInventory } from "@/context/inventory-context";
 import { cn } from "@/lib/utils";
-import { useProducts } from "@/hooks/use-products";
-
-const navItems = [
-  { href: "/", label: "Home", icon: LayoutDashboard },
-  { href: "/products", label: "Stock", icon: Package },
-  { href: "/alerts", label: "Alerts", icon: Bell, badge: true },
-  { href: "/analytics", label: "Stats", icon: BarChart3 },
-  { href: "/settings", label: "More", icon: Settings },
-];
+import { NAV_ITEMS, isActive } from "./nav-items";
 
 export function MobileNav() {
   const pathname = usePathname();
-  const { stats } = useProducts();
-  const alertCount = stats.lowStockCount + stats.outOfStockCount;
+  const { alerts } = useInventory();
+  const urgent = alerts.filter((a) => a.severity === "critical" || a.severity === "high").length;
 
   return (
     <nav
-      className="fixed bottom-0 left-0 right-0 z-40 border-t border-border/60 bg-background/95 pb-[env(safe-area-inset-bottom)] backdrop-blur-xl lg:hidden"
-      aria-label="Main navigation"
+      aria-label="Main"
+      className="fixed inset-x-0 bottom-0 z-40 border-t bg-card/95 pb-[env(safe-area-inset-bottom)] backdrop-blur lg:hidden"
     >
-      <div className="mx-auto flex max-w-lg justify-around px-1 py-1.5">
-        {navItems.map(({ href, label, icon: Icon, badge }) => {
-          const active = pathname === href;
+      <ul className="grid grid-cols-5">
+        {NAV_ITEMS.map(({ href, label, icon: Icon }) => {
+          const active = isActive(pathname, href);
           return (
-            <Link
-              key={href}
-              href={href}
-              className={cn(
-                "relative flex min-h-[52px] min-w-[56px] flex-1 flex-col items-center justify-center gap-0.5 rounded-xl px-1 py-1.5 text-[10px] font-semibold transition-colors",
-                active ? "text-primary" : "text-muted-foreground"
-              )}
-            >
-              <span className="relative">
-                <Icon className={cn("h-5 w-5", active && "scale-110")} />
-                {badge && alertCount > 0 && (
-                  <span className="absolute -right-2 -top-1 flex h-4 min-w-4 items-center justify-center rounded-full bg-destructive px-1 text-[9px] font-bold text-white">
-                    {alertCount > 9 ? "9+" : alertCount}
-                  </span>
+            <li key={href}>
+              <Link
+                href={href}
+                aria-current={active ? "page" : undefined}
+                className={cn(
+                  "relative flex h-14 flex-col items-center justify-center gap-1 text-[11px] font-medium transition-colors",
+                  active ? "text-primary" : "text-muted-foreground"
                 )}
-              </span>
-              {label}
-              {active && (
-                <span className="absolute bottom-1 h-0.5 w-6 rounded-full bg-primary" />
-              )}
-            </Link>
+              >
+                <span className="relative">
+                  <Icon className="size-5" />
+                  {href === "/alerts" && urgent > 0 && (
+                    <span className="tabular absolute -right-2 -top-1.5 min-w-4 rounded-full bg-critical px-1 text-center text-[10px] font-semibold leading-4 text-white">
+                      {urgent}
+                    </span>
+                  )}
+                </span>
+                {label}
+              </Link>
+            </li>
           );
         })}
-      </div>
+      </ul>
     </nav>
   );
 }

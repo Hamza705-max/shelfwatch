@@ -1,42 +1,31 @@
-import type { Metadata } from "next";
-import { DM_Sans, Syne } from "next/font/google";
+import type { Metadata, Viewport } from "next";
+import { Geist, Geist_Mono } from "next/font/google";
 import { Providers } from "@/components/providers";
 import "./globals.css";
 
-const dmSans = DM_Sans({
-  variable: "--font-dm-sans",
-  subsets: ["latin"],
-  weight: ["400", "500", "600", "700"],
-});
-
-const syne = Syne({
-  variable: "--font-syne",
-  subsets: ["latin"],
-  weight: ["600", "700", "800"],
-});
+const geist = Geist({ variable: "--font-geist", subsets: ["latin"] });
+const geistMono = Geist_Mono({ variable: "--font-geist-mono", subsets: ["latin"] });
 
 export const metadata: Metadata = {
-  title: "ShelfWatch — AI Retail Stock Tracker",
-  description:
-    "Track inventory, get low-stock alerts, and predict restock timing for small retail shops.",
-  openGraph: {
-    title: "ShelfWatch",
-    description: "AI-powered retail stock tracker for small shops",
-    type: "website",
+  title: {
+    default: "ShelfWatch — Inventory for independent retailers",
+    template: "%s · ShelfWatch",
   },
+  description:
+    "Track stock, predict stockouts and get clear restocking recommendations for small shops and convenience stores.",
 };
 
-export default function RootLayout({
-  children,
-}: Readonly<{
-  children: React.ReactNode;
-}>) {
+export const viewport: Viewport = {
+  themeColor: [
+    { media: "(prefers-color-scheme: light)", color: "#f6f7f9" },
+    { media: "(prefers-color-scheme: dark)", color: "#0f1114" },
+  ],
+};
+
+export default function RootLayout({ children }: Readonly<{ children: React.ReactNode }>) {
   return (
     <html lang="en" suppressHydrationWarning>
-      <body
-        className={`${dmSans.variable} ${syne.variable} min-h-screen antialiased`}
-      >
-        <div className="app-mesh" aria-hidden />
+      <body className={`${geist.variable} ${geistMono.variable} min-h-dvh antialiased`}>
         <Providers>{children}</Providers>
       </body>
     </html>

@@ -1,73 +1,77 @@
 # ShelfWatch
 
-AI-powered retail stock tracker for small shops. Track inventory, spot low stock, see fast-selling items, and get simple restock predictions — no backend auth required.
-
-![ShelfWatch Dashboard](./public/screenshot.svg)
+Inventory management for small shops, spaza shops, convenience stores and
+independent retailers. Track stock, record sales and deliveries, and get
+restocking forecasts based on your real sales history.
 
 **Repo:** [github.com/Hamza705-max/shelfwatch](https://github.com/Hamza705-max/shelfwatch)
 
-## Features
+## Pages
 
-### Inventory
-- Full CRUD with images, price, category, thresholds
-- **Quick stock adjust** (+/−) on cards, table, and detail sheet
-- **Grid & list views** with sort (name, stock, price, urgency)
-- Filter chips: all, low stock, out of stock, healthy
-- Product detail sheet with duplicate, edit, delete
-- Search + category filter
+| Page | What it does |
+| --- | --- |
+| **Dashboard** | Key numbers, restocking predictions with urgency, stock overview, inventory health score, fast movers, recent activity |
+| **Products** | Search, category/status filters, sortable table, bulk export/delete, add/edit with validation, detail panel with forecast and stock history |
+| **Alerts** | Out of stock, critical, predicted stockouts, low stock, overstock and unusual sales, ranked by urgency, with restock / resolve / dismiss |
+| **Analytics** | Sales (revenue, units, profit, trends vs previous period), inventory (value, turnover, dead stock, categories), forecast (stockouts in 7/14/30 days, purchase plan and spend) |
+| **Settings** | Store profile, forecasting rules, notification preferences, account, data and sync |
 
-### Pages
-| Page | Purpose |
-|------|---------|
-| **Dashboard** | Stats, charts, restock AI, activity, quick actions |
-| **Products** | Full inventory management |
-| **Alerts** | Low-stock & out-of-stock queue with quick restock |
-| **Analytics** | Value by category, units mix, top SKUs |
-| **Settings** | Defaults, CSV export, reset/clear data |
+Also: multiple stores, global product search (Ctrl K), notification menu, dark mode, CSV export.
 
-### Smart features
-- Restock predictions: `days ≈ stock ÷ avg daily sales`
-- Activity log (add, edit, delete, stock adjustments)
-- CSV export
-- Welcome onboarding
-- Dark / light mode
+## Restocking engine
 
-### UX
-- Fully responsive (mobile bottom nav, tablet, desktop sidebar)
-- Glass UI, mesh backgrounds, touch-friendly controls
-- Loading skeletons, toasts, animations
+All forecasting lives in [`lib/forecast.ts`](lib/forecast.ts) (pure functions, no UI):
 
-## Tech Stack
+- Average daily sales = units sold in the forecast window ÷ days observed
+- Demand rate blends in the last 7 days once there are 14+ days of history
+- Days remaining = stock ÷ demand rate; stockout date = today + days remaining
+- Safety stock = demand rate × safety-stock days
+- Reorder point = demand rate × supplier lead time + safety stock
+- Recommended order = demand over (lead time + order cycle) + safety stock − stock
 
-Next.js 16 · TypeScript · Tailwind CSS v4 · Radix UI · Recharts · localStorage
+Every forecast carries a confidence level. Products with little or no sales
+history are labelled as estimates, and products with no data get no prediction.
+Urgency: critical (≤ 2 days), high (3–5), medium (6–10), healthy (> 10).
 
-## Getting Started
+## Architecture
+
+```
+app/            Next.js routes (5 pages)
+components/     ui/ primitives, layout/ shell, and one folder per page
+context/        InventoryProvider: loads data, runs forecasts and alerts
+lib/forecast.ts restocking engine
+lib/alerts.ts   alert rules
+lib/analytics.ts sales and inventory analytics
+lib/domain.ts   validation and stock-change rules (shared with the Worker)
+lib/data/       repository interface + browser storage and Cloudflare adapters
+worker/         Cloudflare Worker + D1 backend
+```
+
+The UI talks only to the `InventoryRepository` interface in `lib/data`. With
+`NEXT_PUBLIC_API_URL` set, data goes to the Cloudflare Worker; otherwise it is
+kept in browser storage (useful for demos and offline use). See
+[worker/README.md](worker/README.md) for the backend.
+
+## Getting started
 
 ```bash
-git clone https://github.com/Hamza705-max/shelfwatch.git
-cd shelfwatch
 npm install
 npm run dev
 ```
 
-Open [http://localhost:3000](http://localhost:3000).
+Open http://localhost:3000. A demo store with 60 days of sample sales loads on
+first run; you can start empty from the welcome screen or Settings.
 
-```bash
-npm run build
-npm start
-```
-
-## Project Structure
+To use the Cloudflare backend, add to `.env.local`:
 
 ```
-shelfwatch/
-├── app/           # Dashboard, Products, Alerts, Analytics, Settings
-├── components/    # UI, layout, dashboard, products, analytics
-├── context/       # Global inventory state (ProductsProvider)
-├── hooks/         # useProducts
-├── lib/           # storage, predictions, export, sort
-└── types/
+NEXT_PUBLIC_API_URL=https://shelfwatch-api.<subdomain>.workers.dev
 ```
+
+## Tech stack
+
+Next.js 16 · React 19 · TypeScript · Tailwind CSS v4 · Radix UI · Recharts ·
+Cloudflare Workers · D1
 
 ## License
 

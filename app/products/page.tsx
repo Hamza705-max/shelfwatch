@@ -1,13 +1,13 @@
-"use client";
+import { Suspense } from "react";
+import type { Metadata } from "next";
+import { ProductsView } from "@/components/products/products-view";
 
-import { ProductList } from "@/components/products/product-list";
-import { ProductsToolbar } from "@/components/products/products-toolbar";
+export const metadata: Metadata = { title: "Products" };
 
 export default function ProductsPage() {
   return (
-    <div className="space-y-5 sm:space-y-6">
-      <ProductsToolbar />
-      <ProductList />
-    </div>
+    <Suspense>
+      <ProductsView />
+    </Suspense>
   );
 }

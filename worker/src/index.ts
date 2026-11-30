@@ -1,0 +1,530 @@
+/**
+ * ShelfWatch API: a Cloudflare Worker backed by a D1 database.
+ *
+ * Business rules (validation, stock movements, demo data) come from the same
+ * modules the web app uses (lib/domain.ts, lib/seed.ts), so the browser and
+ * the server can never disagree about how a sale or restock works.
+ *
+ * Routes (all JSON):
+ *   GET  /api/health
+ *   GET  /api/stores                       POST /api/stores
+ *   PUT  /api/stores/:sid                  GET  /api/stores/:sid/snapshot
+ *   POST /api/stores/:sid/products         PUT  /api/stores/:sid/products/:id
+ *   POST /api/stores/:sid/products/delete  POST /api/stores/:sid/movements
+ *   PUT  /api/stores/:sid/alerts/:key      PUT  /api/stores/:sid/settings
+ *   POST /api/stores/:sid/demo             POST /api/stores/:sid/clear
+ */
+
+import {
+  ValidationError,
+  applyMovement,
+  createProduct,
+  defaultSettings,
+  makeActivity,
+  makeStore,
+  updateProduct,
+  validateStore,
+  type ProductChange,
+} from "../../lib/domain";
+import { generateDemoData } from "../../lib/seed";
+import type {
+  Activity,
+  AlertState,
+  MovementInput,
+  Product,
+  ProductInput,
+  StockMovement,
+  Store,
+  StoreInput,
+  StoreSettings,
+} from "../../types";
+import { SCHEMA } from "./schema";
+
+/* ---------- Minimal D1 typings (avoids a build-time dependency) ---------- */
+interface D1Result<T = unknown> {
+  results: T[];
+  meta: { changes?: number };
+}
+interface D1PreparedStatement {
+  bind(...values: unknown[]): D1PreparedStatement;
+  first<T = Record<string, unknown>>(): Promise<T | null>;
+  all<T = Record<string, unknown>>(): Promise<D1Result<T>>;
+  run(): Promise<D1Result>;
+}
+interface D1Database {
+  prepare(query: string): D1PreparedStatement;
+  batch(statements: D1PreparedStatement[]): Promise<D1Result[]>;
+}
+
+export interface Env {
+  DB: D1Database;
+  /** Comma-separated list of web app origins allowed to call the API. */
+  ALLOWED_ORIGINS?: string;
+  /** When set, every request must send `Authorization: Bearer <API_TOKEN>`. */
+  API_TOKEN?: string;
+}
+
+const HISTORY_DAYS = 180;
+const ACTIVITY_LIMIT = 200;
+const MAX_BODY_BYTES = 64 * 1024;
+
+class HttpError extends Error {
+  constructor(public status: number, message: string) {
+    super(message);
+  }
+}
+
+/* ---------------------------- Schema bootstrap ---------------------------- */
+let schemaReady: Promise<void> | null = null;
+function ensureSchema(db: D1Database): Promise<void> {
+  if (!schemaReady) {
+    const statements = SCHEMA.split(";")
+      .map((s) => s.trim())
+      .filter(Boolean)
+      .map((s) => db.prepare(s));
+    schemaReady = db.batch(statements).then(
+      () => undefined,
+      (e) => {
+        schemaReady = null;
+        throw e;
+      }
+    );
+  }
+  return schemaReady;
+}
+
+/* ------------------------------ Row mappers ------------------------------ */
+type Row = Record<string, unknown>;
+const s = (v: unknown) => (v === null || v === undefined ? "" : String(v));
+const n = (v: unknown) => Number(v ?? 0);
+
+const toStore = (r: Row): Store => ({
+  id: s(r.id),
+  name: s(r.name),
+  location: s(r.location),
+  phone: s(r.phone),
+  email: s(r.email),
+  currency: s(r.currency) as Store["currency"],
+  businessType: s(r.business_type),
+  registrationNumber: s(r.registration_number),
+  createdAt: s(r.created_at),
+});
+
+const toProduct = (r: Row): Product => ({
+  id: s(r.id),
+  storeId: s(r.store_id),
+  name: s(r.name),
+  sku: s(r.sku),
+  category: s(r.category) as Product["category"],
+  description: s(r.description),
+  costPrice: n(r.cost_price),
+  sellingPrice: n(r.selling_price),
+  quantity: n(r.quantity),
+  minStock: n(r.min_stock),
+  supplier: s(r.supplier),
+  leadTimeDays: n(r.lead_time_days),
+  expectedDailySales: n(r.expected_daily_sales),
+  imageUrl: s(r.image_url),
+  createdAt: s(r.created_at),
+  updatedAt: s(r.updated_at),
+});
+
+const toMovement = (r: Row): StockMovement => ({
+  id: s(r.id),
+  storeId: s(r.store_id),
+  productId: s(r.product_id),
+  type: s(r.type) as StockMovement["type"],
+  quantity: n(r.quantity),
+  unitPrice: n(r.unit_price),
+  note: s(r.note),
+  createdAt: s(r.created_at),
+});
+
+const toActivity = (r: Row): Activity => ({
+  id: s(r.id),
+  storeId: s(r.store_id),
+  type: s(r.type) as Activity["type"],
+  productId: r.product_id === null ? null : s(r.product_id),
+  productName: s(r.product_name),
+  message: s(r.message),
+  createdAt: s(r.created_at),
+});
+
+const toAlertState = (r: Row): AlertState => ({
+  key: s(r.key),
+  storeId: s(r.store_id),
+  status: s(r.status) as AlertState["status"],
+  quantityAtAction: n(r.quantity_at_action),
+  createdAt: s(r.created_at),
+});
+
+/* ------------------------------ Statements ------------------------------ */
+function insertProduct(db: D1Database, p: Product) {
+  return db
+    .prepare(
+      `INSERT INTO products (id, store_id, name, sku, category, description, cost_price, selling_price, quantity, min_stock, supplier, lead_time_days, expected_daily_sales, image_url, created_at, updated_at)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
+    )
+    .bind(p.id, p.storeId, p.name, p.sku, p.category, p.description, p.costPrice, p.sellingPrice, p.quantity, p.minStock, p.supplier, p.leadTimeDays, p.expectedDailySales, p.imageUrl, p.createdAt, p.updatedAt);
+}
+
+function insertMovement(db: D1Database, m: StockMovement) {
+  return db
+    .prepare(
+      `INSERT INTO movements (id, store_id, product_id, type, quantity, unit_price, note, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)`
+    )
+    .bind(m.id, m.storeId, m.productId, m.type, m.quantity, m.unitPrice, m.note, m.createdAt);
+}
+
+function insertActivity(db: D1Database, a: Activity) {
+  return db
+    .prepare(
+      `INSERT INTO activities (id, store_id, type, product_id, product_name, message, created_at) VALUES (?, ?, ?, ?, ?, ?, ?)`
+    )
+    .bind(a.id, a.storeId, a.type, a.productId, a.productName, a.message, a.createdAt);
+}
+
+/** Insert many rows in a single statement via json_each (keeps query count low). */
+function bulkInsert(db: D1Database, table: "products" | "movements" | "activities", rows: Row[]) {
+  const cols: Record<typeof table, string[]> = {
+    products: ["id", "store_id", "name", "sku", "category", "description", "cost_price", "selling_price", "quantity", "min_stock", "supplier", "lead_time_days", "expected_daily_sales", "image_url", "created_at", "updated_at"],
+    movements: ["id", "store_id", "product_id", "type", "quantity", "unit_price", "note", "created_at"],
+    activities: ["id", "store_id", "type", "product_id", "product_name", "message", "created_at"],
+  };
+  const c = cols[table];
+  return db
+    .prepare(
+      `INSERT INTO ${table} (${c.join(", ")}) SELECT ${c.map((k) => `json_extract(value, '$.${k}')`).join(", ")} FROM json_each(?)`
+    )
+    .bind(JSON.stringify(rows));
+}
+
+const productRow = (p: Product): Row => ({
+  id: p.id, store_id: p.storeId, name: p.name, sku: p.sku, category: p.category, description: p.description,
+  cost_price: p.costPrice, selling_price: p.sellingPrice, quantity: p.quantity, min_stock: p.minStock,
+  supplier: p.supplier, lead_time_days: p.leadTimeDays, expected_daily_sales: p.expectedDailySales,
+  image_url: p.imageUrl, created_at: p.createdAt, updated_at: p.updatedAt,
+});
+const movementRow = (m: StockMovement): Row => ({
+  id: m.id, store_id: m.storeId, product_id: m.productId, type: m.type, quantity: m.quantity,
+  unit_price: m.unitPrice, note: m.note, created_at: m.createdAt,
+});
+const activityRow = (a: Activity): Row => ({
+  id: a.id, store_id: a.storeId, type: a.type, product_id: a.productId, product_name: a.productName,
+  message: a.message, created_at: a.createdAt,
+});
+
+/* ------------------------------- Queries ------------------------------- */
+async function getStore(db: D1Database, id: string): Promise<Store> {
+  const row = await db.prepare(`SELECT * FROM stores WHERE id = ?`).bind(id).first<Row>();
+  if (!row) throw new HttpError(404, "Store not found");
+  return toStore(row);
+}
+
+async function getSettings(db: D1Database, storeId: string): Promise<StoreSettings> {
+  const row = await db.prepare(`SELECT data FROM store_settings WHERE store_id = ?`).bind(storeId).first<Row>();
+  const saved = row ? (JSON.parse(s(row.data)) as Partial<StoreSettings>) : {};
+  return { ...defaultSettings(storeId), ...saved, storeId };
+}
+
+async function listProducts(db: D1Database, storeId: string): Promise<Product[]> {
+  const { results } = await db.prepare(`SELECT * FROM products WHERE store_id = ? ORDER BY name`).bind(storeId).all<Row>();
+  return results.map(toProduct);
+}
+
+async function getProduct(db: D1Database, storeId: string, id: string): Promise<Product> {
+  const row = await db.prepare(`SELECT * FROM products WHERE store_id = ? AND id = ?`).bind(storeId, id).first<Row>();
+  if (!row) throw new HttpError(404, "Product not found");
+  return toProduct(row);
+}
+
+function settingsStatement(db: D1Database, settings: StoreSettings) {
+  return db
+    .prepare(`INSERT INTO store_settings (store_id, data) VALUES (?, ?) ON CONFLICT(store_id) DO UPDATE SET data = excluded.data`)
+    .bind(settings.storeId, JSON.stringify(settings));
+}
+
+function wipeStatements(db: D1Database, storeId: string) {
+  return ["movements", "activities", "alert_states", "products"].map((t) =>
+    db.prepare(`DELETE FROM ${t} WHERE store_id = ?`).bind(storeId)
+  );
+}
+
+function demoStatements(db: D1Database, storeId: string) {
+  const demo = generateDemoData(storeId);
+  return [
+    bulkInsert(db, "products", demo.products.map(productRow)),
+    bulkInsert(db, "movements", demo.movements.map(movementRow)),
+    bulkInsert(db, "activities", demo.activities.map(activityRow)),
+  ];
+}
+
+/** Persist a ProductChange atomically. `delta` updates stock in SQL so concurrent sales can't overwrite each other. */
+async function commitChange(
+  db: D1Database,
+  change: ProductChange,
+  mode: "insert" | "update" | "movement"
+): Promise<ProductChange> {
+  const stmts: D1PreparedStatement[] = [];
+  const p = change.product;
+  if (mode === "insert") {
+    stmts.push(insertProduct(db, p));
+  } else if (mode === "update") {
+    stmts.push(
+      db
+        .prepare(
+          `UPDATE products SET name = ?, sku = ?, category = ?, description = ?, cost_price = ?, selling_price = ?, quantity = quantity + ?, min_stock = ?, supplier = ?, lead_time_days = ?, expected_daily_sales = ?, image_url = ?, updated_at = ? WHERE id = ? AND store_id = ?`
+        )
+        .bind(p.name, p.sku, p.category, p.description, p.costPrice, p.sellingPrice, change.movement?.quantity ?? 0, p.minStock, p.supplier, p.leadTimeDays, p.expectedDailySales, p.imageUrl, p.updatedAt, p.id, p.storeId)
+    );
+  } else {
+    stmts.push(
+      db
+        .prepare(`UPDATE products SET quantity = quantity + ?, updated_at = ? WHERE id = ? AND store_id = ?`)
+        .bind(change.movement!.quantity, p.updatedAt, p.id, p.storeId)
+    );
+  }
+  if (change.movement) stmts.push(insertMovement(db, change.movement));
+  stmts.push(insertActivity(db, change.activity));
+  try {
+    await db.batch(stmts);
+  } catch (e) {
+    const msg = String((e as Error).message);
+    if (msg.includes("CHECK constraint")) throw new ValidationError({ quantity: "Not enough stock for this change" });
+    if (msg.includes("UNIQUE constraint")) throw new ValidationError({ sku: "Another product already uses this SKU" });
+    throw e;
+  }
+  // Return the stored row: quantity may differ if another device changed stock meanwhile.
+  return { ...change, product: await getProduct(db, p.storeId, p.id) };
+}
+
+/* -------------------------------- Routing -------------------------------- */
+async function readJson<T>(req: Request): Promise<T> {
+  const len = Number(req.headers.get("content-length") ?? 0);
+  if (len > MAX_BODY_BYTES) throw new HttpError(413, "Request too large");
+  const text = await req.text();
+  if (text.length > MAX_BODY_BYTES) throw new HttpError(413, "Request too large");
+  try {
+    return (text ? JSON.parse(text) : {}) as T;
+  } catch {
+    throw new HttpError(400, "Invalid JSON");
+  }
+}
+
+async function route(req: Request, env: Env): Promise<unknown> {
+  const url = new URL(req.url);
+  const parts = url.pathname.split("/").filter(Boolean).map(decodeURIComponent);
+  const method = req.method;
+  const db = env.DB;
+
+  if (parts[0] !== "api") throw new HttpError(404, "Not found");
+  if (parts[1] === "health") return { ok: true };
+  if (parts[1] !== "stores") throw new HttpError(404, "Not found");
+
+  await ensureSchema(db);
+
+  // /api/stores
+  if (parts.length === 2) {
+    if (method === "GET") {
+      const { results } = await db.prepare(`SELECT * FROM stores ORDER BY created_at`).all<Row>();
+      return results.map(toStore);
+    }
+    if (method === "POST") {
+      const store = makeStore(await readJson<StoreInput>(req));
+      const settings = defaultSettings(store.id);
+      await db.batch([
+        db
+          .prepare(`INSERT INTO stores (id, name, location, phone, email, currency, business_type, registration_number, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`)
+          .bind(store.id, store.name, store.location, store.phone, store.email, store.currency, store.businessType, store.registrationNumber, store.createdAt),
+        settingsStatement(db, settings),
+        insertActivity(db, makeActivity(store.id, "system", null, `Created store ${store.name}`)),
+      ]);
+      return store;
+    }
+  }
+
+  const storeId = parts[2];
+  const store = await getStore(db, storeId);
+  const sub = parts[3];
+
+  if (!sub && method === "PUT") {
+    const input = validateStore(await readJson<StoreInput>(req));
+    await db
+      .prepare(`UPDATE stores SET name = ?, location = ?, phone = ?, email = ?, currency = ?, business_type = ?, registration_number = ? WHERE id = ?`)
+      .bind(input.name, input.location, input.phone, input.email, input.currency, input.businessType, input.registrationNumber, storeId)
+      .run();
+    return { ...store, ...input };
+  }
+
+  if (sub === "snapshot" && method === "GET") {
+    const since = new Date(Date.now() - HISTORY_DAYS * 86_400_000).toISOString();
+    const [settings, products, movements, activities, alertStates] = await Promise.all([
+      getSettings(db, storeId),
+      listProducts(db, storeId),
+      db.prepare(`SELECT * FROM movements WHERE store_id = ? AND (created_at >= ? OR type = 'initial') ORDER BY created_at`).bind(storeId, since).all<Row>(),
+      db.prepare(`SELECT * FROM activities WHERE store_id = ? ORDER BY created_at DESC LIMIT ?`).bind(storeId, ACTIVITY_LIMIT).all<Row>(),
+      db.prepare(`SELECT * FROM alert_states WHERE store_id = ?`).bind(storeId).all<Row>(),
+    ]);
+    return {
+      store,
+      settings,
+      products,
+      movements: movements.results.map(toMovement),
+      activities: activities.results.map(toActivity),
+      alertStates: alertStates.results.map(toAlertState),
+    };
+  }
+
+  if (sub === "products") {
+    const id = parts[4];
+    if (!id && method === "POST") {
+      const change = createProduct(storeId, await readJson<ProductInput>(req), await listProducts(db, storeId));
+      return commitChange(db, change, "insert");
+    }
+    if (id === "delete" && method === "POST") {
+      const { ids } = await readJson<{ ids?: unknown }>(req);
+      if (!Array.isArray(ids) || ids.length === 0 || ids.length > 500 || !ids.every((x) => typeof x === "string")) {
+        throw new HttpError(400, "ids must be a list of product ids");
+      }
+      const json = JSON.stringify(ids);
+      const names = await db
+        .prepare(`SELECT id, name FROM products WHERE store_id = ? AND id IN (SELECT value FROM json_each(?))`)
+        .bind(storeId, json)
+        .all<Row>();
+      const one = names.results.length === 1 ? names.results[0] : null;
+      await db.batch([
+        db.prepare(`DELETE FROM movements WHERE store_id = ? AND product_id IN (SELECT value FROM json_each(?))`).bind(storeId, json),
+        db.prepare(`DELETE FROM alert_states WHERE store_id = ? AND substr(key, 1, instr(key, ':') - 1) IN (SELECT value FROM json_each(?))`).bind(storeId, json),
+        db.prepare(`DELETE FROM products WHERE store_id = ? AND id IN (SELECT value FROM json_each(?))`).bind(storeId, json),
+        insertActivity(
+          db,
+          makeActivity(
+            storeId,
+            "product_deleted",
+            one ? { id: s(one.id), name: s(one.name) } : null,
+            one ? `Deleted ${s(one.name)}` : `Deleted ${names.results.length} products`
+          )
+        ),
+      ]);
+      return { deleted: names.results.length };
+    }
+    if (id && method === "PUT") {
+      const current = await getProduct(db, storeId, id);
+      const change = updateProduct(current, await readJson<ProductInput>(req), await listProducts(db, storeId));
+      return commitChange(db, change, "update");
+    }
+  }
+
+  if (sub === "movements" && method === "POST") {
+    const input = await readJson<MovementInput>(req);
+    const product = await getProduct(db, storeId, String(input.productId ?? ""));
+    return commitChange(db, applyMovement(product, input), "movement");
+  }
+
+  if (sub === "alerts" && parts[4] && method === "PUT") {
+    const body = await readJson<{ status?: string; quantityAtAction?: number }>(req);
+    if (body.status !== "resolved" && body.status !== "dismissed") throw new HttpError(400, "status must be resolved or dismissed");
+    const state: AlertState = {
+      key: parts[4].slice(0, 200),
+      storeId,
+      status: body.status,
+      quantityAtAction: Math.trunc(Number(body.quantityAtAction) || 0),
+      createdAt: new Date().toISOString(),
+    };
+    await db
+      .prepare(
+        `INSERT INTO alert_states (store_id, key, status, quantity_at_action, created_at) VALUES (?, ?, ?, ?, ?)
+         ON CONFLICT(store_id, key) DO UPDATE SET status = excluded.status, quantity_at_action = excluded.quantity_at_action, created_at = excluded.created_at`
+      )
+      .bind(storeId, state.key, state.status, state.quantityAtAction, state.createdAt)
+      .run();
+    return state;
+  }
+
+  if (sub === "settings" && method === "PUT") {
+    const body = await readJson<Partial<StoreSettings>>(req);
+    const base = defaultSettings(storeId);
+    // Keep only known keys with the right type.
+    const next = { ...(await getSettings(db, storeId)) } as Record<string, unknown>;
+    for (const [k, v] of Object.entries(body)) {
+      if (k in base && k !== "storeId" && typeof v === typeof (base as unknown as Record<string, unknown>)[k]) next[k] = v;
+    }
+    const settings = next as unknown as StoreSettings;
+    await settingsStatement(db, settings).run();
+    return settings;
+  }
+
+  if (sub === "demo" && method === "POST") {
+    await db.batch([...wipeStatements(db, storeId), ...demoStatements(db, storeId)]);
+    return { ok: true };
+  }
+
+  if (sub === "clear" && method === "POST") {
+    await db.batch([
+      ...wipeStatements(db, storeId),
+      insertActivity(db, makeActivity(storeId, "system", null, "Cleared all products and history")),
+    ]);
+    return { ok: true };
+  }
+
+  throw new HttpError(404, "Not found");
+}
+
+/* ------------------------------ CORS & auth ------------------------------ */
+function corsHeaders(req: Request, env: Env): Record<string, string> {
+  const origin = req.headers.get("origin");
+  const allowed = (env.ALLOWED_ORIGINS ?? "http://localhost:3000")
+    .split(",")
+    .map((o) => o.trim())
+    .filter(Boolean);
+  const h: Record<string, string> = {
+    "access-control-allow-methods": "GET, POST, PUT, OPTIONS",
+    "access-control-allow-headers": "content-type, authorization",
+    "access-control-max-age": "86400",
+    vary: "origin",
+  };
+  if (origin && (allowed.includes("*") || allowed.includes(origin))) h["access-control-allow-origin"] = origin;
+  return h;
+}
+
+function timingSafeEqual(a: string, b: string): boolean {
+  const enc = new TextEncoder();
+  const x = enc.encode(a);
+  const y = enc.encode(b);
+  let diff = x.length ^ y.length;
+  for (let i = 0; i < Math.max(x.length, y.length); i++) diff |= (x[i] ?? 0) ^ (y[i] ?? 0);
+  return diff === 0;
+}
+
+function json(body: unknown, status: number, headers: Record<string, string>) {
+  return new Response(JSON.stringify(body), {
+    status,
+    headers: { "content-type": "application/json; charset=utf-8", "cache-control": "no-store", ...headers },
+  });
+}
+
+const worker = {
+  async fetch(req: Request, env: Env): Promise<Response> {
+    const cors = corsHeaders(req, env);
+    if (req.method === "OPTIONS") return new Response(null, { status: 204, headers: cors });
+
+    if (env.API_TOKEN) {
+      const auth = req.headers.get("authorization") ?? "";
+      const token = auth.startsWith("Bearer ") ? auth.slice(7) : "";
+      if (!timingSafeEqual(token, env.API_TOKEN) && new URL(req.url).pathname !== "/api/health") {
+        return json({ error: "Unauthorized" }, 401, cors);
+      }
+    }
+
+    try {
+      return json(await route(req, env), 200, cors);
+    } catch (e) {
+      if (e instanceof ValidationError) return json({ error: e.message, fields: e.fields }, 400, cors);
+      if (e instanceof HttpError) return json({ error: e.message }, e.status, cors);
+      console.error(e);
+      return json({ error: "Server error" }, 500, cors);
+    }
+  },
+};
+
+export default worker;
