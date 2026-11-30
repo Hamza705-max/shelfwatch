@@ -1,90 +1,81 @@
-# ShelfWatch API (Cloudflare Worker + D1)
+# ShelfWatch on Cloudflare (Worker + D1)
 
-The backend for ShelfWatch. It stores stores, products, stock movements
-(sales, deliveries, adjustments), activity and alert decisions in a Cloudflare
-D1 database. Validation, stock rules and demo data come from the same modules
-the web app uses (`lib/domain.ts`, `lib/seed.ts`), so the two can't disagree.
+One Cloudflare Worker serves the whole product at
+**https://shelfwatch.hamza-shelfwatch.workers.dev**:
+
+- `/api/*` runs the Worker code: accounts, shops, products, stock movements.
+- Everything else is the web app's static files (the Next.js export in `../out`).
+
+Data lives in the D1 database `shelfwatch-db`. Validation, stock rules and demo
+data come from the same modules the web app uses (`lib/domain.ts`,
+`lib/seed.ts`).
 
 ```
 worker/
-  src/index.ts          routes, CORS, token check, D1 queries
+  src/index.ts          routes, store ownership, D1 queries
+  src/auth.ts           sign-up, sign-in, sessions, password changes
   src/schema.ts         D1 schema (applied automatically on first request)
-  cloudflare.config.ts  Worker name, D1 / text / secret bindings, workers.dev
-  vite.config.ts        build (Cloudflare Vite plugin)
+  cloudflare.config.ts  Worker name, D1 binding, static assets, workers.dev
+  vite.config.ts        build (Cloudflare Vite plugin); publishes ../out
 ```
 
-## How it works
+## Accounts and security
 
-- **Schema**: every table uses `CREATE TABLE IF NOT EXISTS` and is applied on
-  the first request to each Worker instance, so there is no migration step.
-- **Stock changes are atomic**: sales and restocks update stock with
-  `quantity = quantity + delta` inside a D1 batch, and a `CHECK (quantity >= 0)`
-  constraint rejects overselling even when two devices sell at once.
-- **Auth**: if the `API_TOKEN` secret is set, every request (except
-  `/api/health`) needs `Authorization: Bearer <token>`. In the app, enter the
-  token in Settings → Account; it is stored only in that browser.
-- **CORS**: `ALLOWED_ORIGINS` is a comma-separated list of web app origins
-  (default `http://localhost:3000`).
+- **Sign-up / sign-in** with email and password. Passwords are hashed with
+  PBKDF2-SHA256 (100,000 iterations, random salt per user).
+- **Sessions** use a random token in an `HttpOnly`, `Secure`, `SameSite=Lax`
+  cookie, valid for 30 days. Only a SHA-256 hash of the token is stored.
+- **Privacy**: every shop belongs to the account that created it. Other
+  accounts get "not found" for it.
+- **Brute force**: 8 failed sign-ins for an email within 15 minutes block
+  further attempts for that email until the window passes.
+- **Cross-site requests**: writes whose `Origin` isn't the site itself are
+  refused (besides the `SameSite` cookie).
+- Changing a password signs out the account's other devices.
+- Not yet available: password reset by email (no email service is set up).
 
-## Configuration
+## Develop locally
 
-| Name | Type | Purpose |
-| --- | --- | --- |
-| `DB` | D1 binding | The `shelfwatch-db` database |
-| `ALLOWED_ORIGINS` | Plain-text variable | Origins allowed to call the API |
-| `API_TOKEN` | Secret | Shared access token (recommended) |
-
-## Deployed
-
-- URL: https://shelfwatch-api.hamza-shelfwatch.workers.dev
-- Worker: `shelfwatch-api`, database: `shelfwatch-db` (created on first deploy)
-
-## Develop and deploy
-
-Requires Node.js 22.23+, 24.22+ or 26.12+ and the Cloudflare CLI (`cf`), installed
-locally by `npm install` in this folder.
+Requires Node.js 22.23+, 24.22+ or 26.12+.
 
 ```
+cd worker && npm install && npx cf dev --port 8788    # API with a local test database
+npm run dev                                           # in the project root: app on :3000
+```
+
+The Next dev server proxies `/api/*` to port 8788, so sign-in works the same
+way as in production. Local data is separate from the live database.
+
+## Deploy
+
+```
+npm run build                 # in the project root: static export to out/
 cd worker
-npm install
-npx cf auth login            # once per machine
-npm run build                # bundle into .cloudflare/output
-npx cf deploy --secrets-file secrets.json
+npx cf auth login             # once per machine
+npx cf deploy
 ```
-
-`secrets.json` (gitignored) holds the access token: `{"API_TOKEN":"..."}`.
-The token is also kept in `worker/.api-token` (gitignored). Pass
-`--secrets-file` on every deploy so the token stays set.
-
-To allow another web app origin (for example a hosted frontend), change
-`ALLOWED_ORIGINS` in `cloudflare.config.ts` and deploy again.
-
-## Connect the web app
-
-`.env.local` in the project root:
-
-```
-NEXT_PUBLIC_API_URL=https://shelfwatch-api.hamza-shelfwatch.workers.dev
-```
-
-Restart `npm run dev`, then enter the access token in Settings → Account.
-The sidebar shows "Cloudflare sync" when the app is using the API.
 
 ## API
 
-All responses are JSON. Validation errors return `400 { error, fields }`.
+All responses are JSON. Validation errors return `400 { error, fields }`;
+missing or expired sessions return `401`.
 
 | Method | Path | |
 | --- | --- | --- |
-| GET | `/api/health` | Liveness check (no token needed) |
-| GET / POST | `/api/stores` | List / create stores |
-| PUT | `/api/stores/:sid` | Update store profile |
-| GET | `/api/stores/:sid/snapshot` | Store, settings, products, 180 days of movements, activity, alert states |
+| GET | `/api/health` | Liveness check |
+| POST | `/api/auth/signup` | `{ name, email, password }`, signs in |
+| POST | `/api/auth/login` | `{ email, password }` |
+| POST | `/api/auth/logout` | Ends the session |
+| GET / PUT | `/api/auth/me` | Current account / change name |
+| POST | `/api/auth/password` | `{ currentPassword, newPassword }` |
+| GET / POST | `/api/stores` | The account's shops / create a shop |
+| PUT | `/api/stores/:sid` | Update shop profile |
+| GET | `/api/stores/:sid/snapshot` | Shop, settings, products, 180 days of movements, activity, alert states |
 | POST | `/api/stores/:sid/products` | Create product |
 | PUT | `/api/stores/:sid/products/:id` | Update product (stock changes logged as adjustments) |
 | POST | `/api/stores/:sid/products/delete` | `{ ids: [] }` bulk delete |
 | POST | `/api/stores/:sid/movements` | `{ productId, type: sale\|restock\|adjustment, quantity, note }` |
 | PUT | `/api/stores/:sid/alerts/:key` | `{ status: resolved\|dismissed, quantityAtAction }` |
-| PUT | `/api/stores/:sid/settings` | Save store settings |
-| POST | `/api/stores/:sid/demo` | Replace the store's data with demo data |
-| POST | `/api/stores/:sid/clear` | Delete all products and history in the store |
+| PUT | `/api/stores/:sid/settings` | Save shop settings |
+| POST | `/api/stores/:sid/demo` | Replace the shop's data with sample data |
+| POST | `/api/stores/:sid/clear` | Delete all products and history in the shop |

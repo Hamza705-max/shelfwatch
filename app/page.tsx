@@ -4,6 +4,7 @@ import { ConnectionError } from "@/components/inventory/connection-error";
 import Link from "next/link";
 import { Bell, Plus } from "lucide-react";
 import { useInventory } from "@/context/inventory-context";
+import { useAuth } from "@/context/auth-context";
 import { useMounted } from "@/lib/use-mounted";
 import { PageHeader } from "@/components/layout/page-header";
 import { Button } from "@/components/ui/button";
@@ -21,7 +22,8 @@ export default function DashboardPage() {
   const { settings, store, status, alerts, openProductForm } = useInventory();
   const mounted = useMounted();
   const now = new Date();
-  const firstName = settings?.ownerName?.split(" ")[0];
+  const { user } = useAuth();
+  const firstName = (user?.name || settings?.ownerName)?.split(" ")[0];
   const urgent = alerts.filter((a) => a.severity === "critical").length;
 
   return (

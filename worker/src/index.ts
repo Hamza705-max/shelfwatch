@@ -7,6 +7,7 @@
  *
  * Routes (all JSON):
  *   GET  /api/health
+ *   POST /api/auth/signup | login | logout | password   GET/PUT /api/auth/me
  *   GET  /api/stores                       POST /api/stores
  *   PUT  /api/stores/:sid                  GET  /api/stores/:sid/snapshot
  *   POST /api/stores/:sid/products         PUT  /api/stores/:sid/products/:id
@@ -38,7 +39,20 @@ import type {
   StoreInput,
   StoreSettings,
 } from "../../types";
-import { SCHEMA } from "./schema";
+import { COLUMN_MIGRATIONS, POST_MIGRATION, SCHEMA } from "./schema";
+import {
+  AuthError,
+  changePassword,
+  clearCookie,
+  currentUser,
+  requireUser,
+  sessionCookie,
+  signIn,
+  signOut,
+  signUp,
+  updateName,
+  type User,
+} from "./auth";
 
 /* ---------- Minimal D1 typings (avoids a build-time dependency) ---------- */
 interface D1Result<T = unknown> {
@@ -58,10 +72,6 @@ interface D1Database {
 
 export interface Env {
   DB: D1Database;
-  /** Comma-separated list of web app origins allowed to call the API. */
-  ALLOWED_ORIGINS?: string;
-  /** When set, every request must send `Authorization: Bearer <API_TOKEN>`. */
-  API_TOKEN?: string;
 }
 
 const HISTORY_DAYS = 180;
@@ -78,11 +88,19 @@ class HttpError extends Error {
 let schemaReady: Promise<void> | null = null;
 function ensureSchema(db: D1Database): Promise<void> {
   if (!schemaReady) {
-    const statements = SCHEMA.split(";")
-      .map((s) => s.trim())
-      .filter(Boolean)
-      .map((s) => db.prepare(s));
-    schemaReady = db.batch(statements).then(
+    const prep = (sql: string) =>
+      sql.split(";").map((s) => s.trim()).filter(Boolean).map((s) => db.prepare(s));
+    schemaReady = (async () => {
+      await db.batch(prep(SCHEMA));
+      for (const m of COLUMN_MIGRATIONS) {
+        try {
+          await db.prepare(m).run();
+        } catch (e) {
+          if (!String((e as Error).message).includes("duplicate column")) throw e;
+        }
+      }
+      await db.batch(POST_MIGRATION.map((m) => db.prepare(m)));
+    })().then(
       () => undefined,
       (e) => {
         schemaReady = null;
@@ -215,8 +233,9 @@ const activityRow = (a: Activity): Row => ({
 });
 
 /* ------------------------------- Queries ------------------------------- */
-async function getStore(db: D1Database, id: string): Promise<Store> {
-  const row = await db.prepare(`SELECT * FROM stores WHERE id = ?`).bind(id).first<Row>();
+/** A store the signed-in user owns. Other users' stores look like they don't exist. */
+async function getStore(db: D1Database, id: string, user: User): Promise<Store> {
+  const row = await db.prepare(`SELECT * FROM stores WHERE id = ? AND owner_id = ?`).bind(id, user.id).first<Row>();
   if (!row) throw new HttpError(404, "Store not found");
   return toStore(row);
 }
@@ -312,6 +331,7 @@ async function readJson<T>(req: Request): Promise<T> {
 }
 
 async function route(req: Request, env: Env): Promise<unknown> {
+  const secure = new URL(req.url).protocol === "https:";
   const url = new URL(req.url);
   const parts = url.pathname.split("/").filter(Boolean).map(decodeURIComponent);
   const method = req.method;
@@ -319,23 +339,58 @@ async function route(req: Request, env: Env): Promise<unknown> {
 
   if (parts[0] !== "api") throw new HttpError(404, "Not found");
   if (parts[1] === "health") return { ok: true };
-  if (parts[1] !== "stores") throw new HttpError(404, "Not found");
 
   await ensureSchema(db);
+
+  /* ----------------------------- Accounts ----------------------------- */
+  if (parts[1] === "auth") {
+    const action = parts[2];
+    if (action === "signup" && method === "POST") {
+      const { user, token } = await signUp(db, await readJson(req));
+      return withCookie({ user }, sessionCookie(token, secure));
+    }
+    if (action === "login" && method === "POST") {
+      const { user, token } = await signIn(db, await readJson(req));
+      return withCookie({ user }, sessionCookie(token, secure));
+    }
+    if (action === "logout" && method === "POST") {
+      await signOut(db, req);
+      return withCookie({ ok: true }, clearCookie(secure));
+    }
+    if (action === "me" && method === "GET") {
+      const user = await currentUser(db, req);
+      if (!user) throw new AuthError();
+      return { user };
+    }
+    if (action === "me" && method === "PUT") {
+      return { user: await updateName(db, await requireUser(db, req), await readJson(req)) };
+    }
+    if (action === "password" && method === "POST") {
+      await changePassword(db, req, await requireUser(db, req), await readJson(req));
+      return { ok: true };
+    }
+    throw new HttpError(404, "Not found");
+  }
+
+  if (parts[1] !== "stores") throw new HttpError(404, "Not found");
+  const user = await requireUser(db, req);
 
   // /api/stores
   if (parts.length === 2) {
     if (method === "GET") {
-      const { results } = await db.prepare(`SELECT * FROM stores ORDER BY created_at`).all<Row>();
+      const { results } = await db
+        .prepare(`SELECT * FROM stores WHERE owner_id = ? ORDER BY created_at`)
+        .bind(user.id)
+        .all<Row>();
       return results.map(toStore);
     }
     if (method === "POST") {
       const store = makeStore(await readJson<StoreInput>(req));
-      const settings = defaultSettings(store.id);
+      const settings = { ...defaultSettings(store.id), ownerName: user.name, ownerEmail: user.email, onboardingComplete: true };
       await db.batch([
         db
-          .prepare(`INSERT INTO stores (id, name, location, phone, email, currency, business_type, registration_number, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`)
-          .bind(store.id, store.name, store.location, store.phone, store.email, store.currency, store.businessType, store.registrationNumber, store.createdAt),
+          .prepare(`INSERT INTO stores (id, owner_id, name, location, phone, email, currency, business_type, registration_number, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`)
+          .bind(store.id, user.id, store.name, store.location, store.phone, store.email, store.currency, store.businessType, store.registrationNumber, store.createdAt),
         settingsStatement(db, settings),
         insertActivity(db, makeActivity(store.id, "system", null, `Created store ${store.name}`)),
       ]);
@@ -344,7 +399,7 @@ async function route(req: Request, env: Env): Promise<unknown> {
   }
 
   const storeId = parts[2];
-  const store = await getStore(db, storeId);
+  const store = await getStore(db, storeId, user);
   const sub = parts[3];
 
   if (!sub && method === "PUT") {
@@ -470,33 +525,15 @@ async function route(req: Request, env: Env): Promise<unknown> {
   throw new HttpError(404, "Not found");
 }
 
-/* ------------------------------ CORS & auth ------------------------------ */
-function corsHeaders(req: Request, env: Env): Record<string, string> {
-  const origin = req.headers.get("origin");
-  const allowed = (env.ALLOWED_ORIGINS ?? "http://localhost:3000")
-    .split(",")
-    .map((o) => o.trim())
-    .filter(Boolean);
-  const h: Record<string, string> = {
-    "access-control-allow-methods": "GET, POST, PUT, OPTIONS",
-    "access-control-allow-headers": "content-type, authorization",
-    "access-control-max-age": "86400",
-    vary: "origin",
-  };
-  if (origin && (allowed.includes("*") || allowed.includes(origin))) h["access-control-allow-origin"] = origin;
-  return h;
+/* ------------------------------ Responses ------------------------------ */
+class WithCookie {
+  constructor(public body: unknown, public cookie: string) {}
+}
+function withCookie(body: unknown, cookie: string) {
+  return new WithCookie(body, cookie);
 }
 
-function timingSafeEqual(a: string, b: string): boolean {
-  const enc = new TextEncoder();
-  const x = enc.encode(a);
-  const y = enc.encode(b);
-  let diff = x.length ^ y.length;
-  for (let i = 0; i < Math.max(x.length, y.length); i++) diff |= (x[i] ?? 0) ^ (y[i] ?? 0);
-  return diff === 0;
-}
-
-function json(body: unknown, status: number, headers: Record<string, string>) {
+function json(body: unknown, status: number, headers: Record<string, string> = {}) {
   return new Response(JSON.stringify(body), {
     status,
     headers: { "content-type": "application/json; charset=utf-8", "cache-control": "no-store", ...headers },
@@ -505,24 +542,25 @@ function json(body: unknown, status: number, headers: Record<string, string>) {
 
 const worker = {
   async fetch(req: Request, env: Env): Promise<Response> {
-    const cors = corsHeaders(req, env);
-    if (req.method === "OPTIONS") return new Response(null, { status: 204, headers: cors });
-
-    if (env.API_TOKEN) {
-      const auth = req.headers.get("authorization") ?? "";
-      const token = auth.startsWith("Bearer ") ? auth.slice(7) : "";
-      if (!timingSafeEqual(token, env.API_TOKEN) && new URL(req.url).pathname !== "/api/health") {
-        return json({ error: "Unauthorized" }, 401, cors);
-      }
+    // The web app and API share one origin, so a write from any other site is
+    // refused (defence against cross-site request forgery on top of SameSite).
+    const origin = req.headers.get("origin");
+    const url = new URL(req.url);
+    // Local development only: the Next dev server (another localhost port) proxies /api here.
+    const localDev = url.hostname === "localhost" && origin !== null && /^http:\/\/localhost:\d+$/.test(origin);
+    if (req.method !== "GET" && req.method !== "HEAD" && origin && origin !== url.origin && !localDev) {
+      return json({ error: "Cross-site request refused" }, 403);
     }
-
     try {
-      return json(await route(req, env), 200, cors);
+      const result = await route(req, env);
+      if (result instanceof WithCookie) return json(result.body, 200, { "set-cookie": result.cookie });
+      return json(result, 200);
     } catch (e) {
-      if (e instanceof ValidationError) return json({ error: e.message, fields: e.fields }, 400, cors);
-      if (e instanceof HttpError) return json({ error: e.message }, e.status, cors);
+      if (e instanceof AuthError) return json({ error: e.message }, 401);
+      if (e instanceof ValidationError) return json({ error: e.message, fields: e.fields }, 400);
+      if (e instanceof HttpError) return json({ error: e.message }, e.status);
       console.error(e);
-      return json({ error: "Server error" }, 500, cors);
+      return json({ error: "Server error" }, 500);
     }
   },
 };

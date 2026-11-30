@@ -3,8 +3,10 @@
 import { ConnectionError } from "@/components/inventory/connection-error";
 import { useEffect, useState, useSyncExternalStore } from "react";
 import { useTheme } from "next-themes";
-import { Cloud, Database, Download, HardDrive, KeyRound, RefreshCw, Trash2 } from "lucide-react";
+import { Cloud, Database, Download, HardDrive, KeyRound, LogOut, RefreshCw, Trash2 } from "lucide-react";
 import { useInventory } from "@/context/inventory-context";
+import { useAuth } from "@/context/auth-context";
+import { toast } from "sonner";
 import { PageHeader } from "@/components/layout/page-header";
 import { Card, CardBody, CardFooter, CardHeader } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
@@ -13,7 +15,6 @@ import { Field, Input, NativeSelect } from "@/components/ui/input";
 import { Skeleton, Switch } from "@/components/ui/primitives";
 import { Badge } from "@/components/ui/badge";
 import { ValidationError } from "@/lib/domain";
-import { API_TOKEN_KEY } from "@/lib/data/http-repository";
 import { cn } from "@/lib/utils";
 import { CURRENCIES, type StoreInput, type StoreSettings } from "@/types";
 
@@ -279,14 +280,118 @@ function NotificationsSection() {
 }
 
 function AccountSection() {
-  const { backend } = useInventory();
+  const { user } = useAuth();
+  return user ? <CloudAccount /> : <LocalAccount />;
+}
+
+function ThemeField() {
   const { theme, setTheme } = useTheme();
+  return (
+    <Field label="Theme" htmlFor="ac-theme" hint="Saved on this device.">
+      <NativeSelect id="ac-theme" value={theme ?? "light"} onChange={(e) => setTheme(e.target.value)}>
+        <option value="light">Light</option>
+        <option value="dark">Dark</option>
+        <option value="system">Match system</option>
+      </NativeSelect>
+    </Field>
+  );
+}
+
+/** Signed-in account: name, email, password, sign out. */
+function CloudAccount() {
+  const { user, updateName, changePassword, signOut } = useAuth();
+  const [name, setName] = useState(user?.name ?? "");
+  const [nameError, setNameError] = useState<string>();
+  const [savingName, setSavingName] = useState(false);
+  const [current, setCurrent] = useState("");
+  const [next, setNext] = useState("");
+  const [pwErrors, setPwErrors] = useState<Record<string, string>>({});
+  const [savingPw, setSavingPw] = useState(false);
+
+  return (
+    <Section id="account" title="Account" description="Your sign-in details. Your shops and stock belong to this account.">
+      <form
+        noValidate
+        className="grid gap-4 sm:grid-cols-2"
+        onSubmit={async (e) => {
+          e.preventDefault();
+          setSavingName(true);
+          try {
+            await updateName(name);
+            setNameError(undefined);
+            toast.success("Name saved");
+          } catch (err) {
+            if (err instanceof ValidationError) setNameError(err.fields.name);
+            else toast.error(err instanceof Error ? err.message : "Couldn't save");
+          } finally {
+            setSavingName(false);
+          }
+        }}
+      >
+        <Field label="Full name" htmlFor="ac-name" error={nameError}>
+          <div className="flex gap-2">
+            <Input id="ac-name" value={name} onChange={(e) => setName(e.target.value)} autoComplete="name" aria-invalid={!!nameError} />
+            <Button type="submit" variant="outline" disabled={name.trim() === user?.name} loading={savingName}>Save</Button>
+          </div>
+        </Field>
+        <Field label="Email" htmlFor="ac-email" hint="Used to sign in.">
+          <Input id="ac-email" value={user?.email ?? ""} readOnly disabled />
+        </Field>
+        <ThemeField />
+      </form>
+
+      <form
+        noValidate
+        className="mt-6 rounded-lg border p-4"
+        onSubmit={async (e) => {
+          e.preventDefault();
+          if (next.length < 8) return setPwErrors({ newPassword: "Use at least 8 characters" });
+          setSavingPw(true);
+          setPwErrors({});
+          try {
+            await changePassword(current, next);
+            setCurrent("");
+            setNext("");
+            toast.success("Password changed. Other devices have been signed out.");
+          } catch (err) {
+            if (err instanceof ValidationError) setPwErrors(err.fields);
+            else toast.error(err instanceof Error ? err.message : "Couldn't change password");
+          } finally {
+            setSavingPw(false);
+          }
+        }}
+      >
+        <div className="mb-3 flex items-center gap-2">
+          <KeyRound className="size-4 text-muted-foreground" />
+          <p className="text-[13px] font-medium">Change password</p>
+        </div>
+        <div className="grid gap-4 sm:grid-cols-2">
+          <Field label="Current password" htmlFor="pw-current" error={pwErrors.currentPassword}>
+            <Input id="pw-current" type="password" value={current} onChange={(e) => setCurrent(e.target.value)} autoComplete="current-password" aria-invalid={!!pwErrors.currentPassword} />
+          </Field>
+          <Field label="New password" htmlFor="pw-new" error={pwErrors.newPassword} hint="At least 8 characters.">
+            <Input id="pw-new" type="password" value={next} onChange={(e) => setNext(e.target.value)} autoComplete="new-password" aria-invalid={!!pwErrors.newPassword} />
+          </Field>
+        </div>
+        <div className="mt-4 flex justify-end">
+          <Button type="submit" size="sm" disabled={!current || !next} loading={savingPw}>Update password</Button>
+        </div>
+      </form>
+
+      <div className="mt-6 flex flex-col gap-2 border-t pt-4 sm:flex-row sm:items-center sm:justify-between">
+        <p className="text-[13px] text-muted-foreground">Signed in as {user?.email}</p>
+        <Button variant="outline" size="sm" onClick={() => void signOut()}>
+          <LogOut /> Sign out
+        </Button>
+      </div>
+    </Section>
+  );
+}
+
+/** Browser-only mode: no accounts, just the owner's details for this store. */
+function LocalAccount() {
   const { form, setForm, saving, dirty, save, reset } = useSettingsForm(["ownerName", "ownerEmail", "ownerPhone", "ownerRole"]);
   const [emailError, setEmailError] = useState<string>();
-  const [token, setToken] = useState("");
-  // Only rendered after data loads in the browser, so localStorage is available.
-  const [tokenSaved, setTokenSaved] = useState(() => typeof window !== "undefined" && !!localStorage.getItem(API_TOKEN_KEY));
-
   return (
     <form
       noValidate
@@ -313,71 +418,11 @@ function AccountSection() {
           <Field label="Phone" htmlFor="ac-phone">
             <Input id="ac-phone" type="tel" value={form.ownerPhone} onChange={(e) => setForm({ ...form, ownerPhone: e.target.value })} autoComplete="tel" />
           </Field>
-          <Field label="Theme" htmlFor="ac-theme" hint="Saved on this device.">
-            <NativeSelect id="ac-theme" value={theme ?? "light"} onChange={(e) => setTheme(e.target.value)}>
-              <option value="light">Light</option>
-              <option value="dark">Dark</option>
-              <option value="system">Match system</option>
-            </NativeSelect>
-          </Field>
+          <ThemeField />
         </div>
-
-        <div className="mt-6 rounded-lg border p-4">
-          <div className="flex items-start gap-3">
-            <KeyRound className="mt-0.5 size-4 text-muted-foreground" />
-            <div className="min-w-0 flex-1 text-[13px]">
-              <p className="font-medium">Sign-in & passwords</p>
-              {backend === "cloudflare" ? (
-                <>
-                  <p className="mt-0.5 text-muted-foreground">
-                    The Cloudflare backend checks an access token on every request. Enter the token your administrator set
-                    (the Worker&apos;s <code className="font-mono text-xs">API_TOKEN</code> secret). It is stored only in this browser.
-                  </p>
-                  <div className="mt-3 flex flex-col gap-2 sm:flex-row">
-                    <Input
-                      type="password"
-                      value={token}
-                      onChange={(e) => setToken(e.target.value)}
-                      placeholder={tokenSaved ? "Token saved. Enter a new one to replace it." : "Paste access token"}
-                      aria-label="API access token"
-                      autoComplete="off"
-                    />
-                    <Button
-                      type="button"
-                      variant="outline"
-                      disabled={!token.trim()}
-                      onClick={() => {
-                        localStorage.setItem(API_TOKEN_KEY, token.trim());
-                        setToken("");
-                        setTokenSaved(true);
-                        window.location.reload();
-                      }}
-                    >
-                      Save token
-                    </Button>
-                    {tokenSaved && (
-                      <Button
-                        type="button"
-                        variant="ghost"
-                        onClick={() => {
-                          localStorage.removeItem(API_TOKEN_KEY);
-                          setTokenSaved(false);
-                        }}
-                      >
-                        Remove
-                      </Button>
-                    )}
-                  </div>
-                </>
-              ) : (
-                <p className="mt-0.5 text-muted-foreground">
-                  ShelfWatch doesn&apos;t have user accounts or passwords yet. Data is saved in this browser. Connect the Cloudflare
-                  backend (see Data & sync) to share data between devices and protect it with an access token.
-                </p>
-              )}
-            </div>
-          </div>
-        </div>
+        <p className="mt-4 rounded-md bg-muted/70 px-3 py-2 text-xs text-muted-foreground">
+          This copy of ShelfWatch runs in browser-only mode, without accounts. Data stays on this device.
+        </p>
       </Section>
     </form>
   );
@@ -386,7 +431,6 @@ function AccountSection() {
 function DataSection() {
   const { backend, exportCsv, products, loadDemoData, clearInventory, store } = useInventory();
   const [confirm, setConfirm] = useState<"demo" | "clear" | null>(null);
-  const apiUrl = process.env.NEXT_PUBLIC_API_URL;
 
   return (
     <Section id="data" title="Data & sync" description="Where your data lives, exports and resets.">
@@ -394,13 +438,13 @@ function DataSection() {
         {backend === "cloudflare" ? <Cloud className="mt-0.5 size-4 text-primary" /> : <HardDrive className="mt-0.5 size-4 text-muted-foreground" />}
         <div className="min-w-0 flex-1 text-[13px]">
           <div className="flex flex-wrap items-center gap-2">
-            <p className="font-medium">{backend === "cloudflare" ? "Cloudflare Workers + D1" : "This browser only"}</p>
+            <p className="font-medium">{backend === "cloudflare" ? "Your ShelfWatch account" : "This browser only"}</p>
             <Badge tone={backend === "cloudflare" ? "success" : "neutral"} dot>{backend === "cloudflare" ? "Synced" : "Local"}</Badge>
           </div>
           <p className="mt-0.5 break-words text-muted-foreground">
             {backend === "cloudflare"
-              ? `Data is stored in a Cloudflare D1 database via ${apiUrl}. Every device using this address sees the same stores and stock.`
-              : "Data is kept in this browser's storage. Clearing browser data deletes it. Set NEXT_PUBLIC_API_URL to your Worker's address to sync through Cloudflare."}
+              ? "Your shops and stock are saved to your ShelfWatch account. Sign in on any phone or computer to see the same data."
+              : "Data is kept in this browser's storage. Clearing browser data deletes it."}
           </p>
         </div>
         <Database className="mt-0.5 hidden size-4 text-subtle-foreground sm:block" />

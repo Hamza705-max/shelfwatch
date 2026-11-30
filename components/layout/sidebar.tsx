@@ -53,7 +53,7 @@ export function Sidebar() {
         >
           {backend === "cloudflare" ? <Cloud className="size-3.5" /> : <HardDrive className="size-3.5" />}
           <span className="flex-1">
-            {backend === "cloudflare" ? "Cloudflare sync" : "Saved on this device"}
+            {backend === "cloudflare" ? "Synced to your account" : "Saved on this device"}
           </span>
           <span
             className={cn(
