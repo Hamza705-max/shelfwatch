@@ -1,0 +1,431 @@
+"use client";
+
+import {
+  createContext,
+  useCallback,
+  useContext,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+} from "react";
+import { toast } from "sonner";
+import { getRepository } from "@/lib/data";
+import { ValidationError, type ProductChange } from "@/lib/domain";
+import { forecastAll, type ProductForecast } from "@/lib/forecast";
+import {
+  buildAlerts,
+  isAlertSuppressed,
+  type InventoryAlert,
+} from "@/lib/alerts";
+import { inventoryValue } from "@/lib/analytics";
+import { exportProductsCsv } from "@/lib/export";
+import type {
+  MovementInput,
+  Product,
+  ProductInput,
+  Snapshot,
+  Store,
+  StoreInput,
+  StoreSettings,
+} from "@/types";
+
+const ACTIVE_STORE_KEY = "shelfwatch:activeStore";
+
+export type StockActionType = "sale" | "restock" | "adjustment";
+
+export interface InventoryStats {
+  totalProducts: number;
+  totalUnits: number;
+  inventoryValue: number;
+  retailValue: number;
+  lowStock: number;
+  outOfStock: number;
+  inStock: number;
+}
+
+interface InventoryContextValue {
+  status: "loading" | "ready" | "error";
+  error: string | null;
+  backend: "local" | "cloudflare";
+  stores: Store[];
+  store: Store | null;
+  settings: StoreSettings | null;
+  products: Product[];
+  snapshot: Snapshot | null;
+  forecasts: Map<string, ProductForecast>;
+  alerts: InventoryAlert[];
+  allAlerts: InventoryAlert[];
+  stats: InventoryStats;
+  now: Date;
+  retry: () => void;
+  switchStore: (id: string) => void;
+  createStore: (input: StoreInput) => Promise<Store>;
+  updateStore: (input: StoreInput) => Promise<void>;
+  createProduct: (input: ProductInput) => Promise<Product>;
+  updateProduct: (id: string, input: ProductInput) => Promise<Product>;
+  deleteProducts: (ids: string[]) => Promise<void>;
+  recordMovement: (input: MovementInput) => Promise<void>;
+  resolveAlert: (alert: InventoryAlert) => Promise<void>;
+  dismissAlert: (alert: InventoryAlert) => Promise<void>;
+  saveSettings: (partial: Partial<StoreSettings>, quiet?: boolean) => Promise<void>;
+  loadDemoData: () => Promise<void>;
+  clearInventory: () => Promise<void>;
+  exportCsv: (ids?: string[]) => void;
+  // Global dialogs, so any page can open them.
+  productForm: { mode: "create" } | { mode: "edit"; productId: string } | null;
+  openProductForm: (productId?: string) => void;
+  closeProductForm: () => void;
+  stockAction: { productId: string; type: StockActionType; quantity?: number } | null;
+  openStockAction: (productId: string, type: StockActionType, quantity?: number) => void;
+  closeStockAction: () => void;
+  detailProductId: string | null;
+  viewProduct: (productId: string) => void;
+  closeProduct: () => void;
+}
+
+const InventoryContext = createContext<InventoryContextValue | null>(null);
+
+function errorMessage(e: unknown): string {
+  if (e instanceof Error) return e.message;
+  return "Something went wrong";
+}
+
+export function InventoryProvider({ children }: { children: React.ReactNode }) {
+  const repo = useMemo(() => getRepository(), []);
+  const [status, setStatus] = useState<"loading" | "ready" | "error">("loading");
+  const [error, setError] = useState<string | null>(null);
+  const [stores, setStores] = useState<Store[]>([]);
+  const [snapshot, setSnapshot] = useState<Snapshot | null>(null);
+  const [productForm, setProductForm] = useState<InventoryContextValue["productForm"]>(null);
+  const [stockAction, setStockAction] = useState<InventoryContextValue["stockAction"]>(null);
+  const [detailProductId, setDetailProductId] = useState<string | null>(null);
+  const [now, setNow] = useState(() => new Date());
+  const storeIdRef = useRef<string | null>(null);
+
+  // Re-evaluate time-based forecasts every minute.
+  useEffect(() => {
+    const t = setInterval(() => setNow(new Date()), 60_000);
+    return () => clearInterval(t);
+  }, []);
+
+  /** Fetch stores + the active store's snapshot. No state changes here. */
+  const fetchAll = useCallback(
+    async (preferredId?: string) => {
+        let list = await repo.listStores();
+        if (list.length === 0) {
+          const created = await repo.createStore({
+            name: "My Shop",
+            location: "",
+            phone: "",
+            email: "",
+            currency: "ZAR",
+            businessType: "Convenience store",
+            registrationNumber: "",
+          });
+          await repo.saveSettings(created.id, {
+            ...(await repo.loadSnapshot(created.id)).settings,
+            onboardingComplete: false,
+          });
+          list = [created];
+        }
+        const saved = preferredId ?? localStorage.getItem(ACTIVE_STORE_KEY);
+        const active = list.find((s) => s.id === saved) ?? list[0];
+        const snap = await repo.loadSnapshot(active.id);
+        return { list, snap };
+    },
+    [repo]
+  );
+
+  const apply = useCallback((r: { list: Store[]; snap: Snapshot }) => {
+    storeIdRef.current = r.snap.store.id;
+    localStorage.setItem(ACTIVE_STORE_KEY, r.snap.store.id);
+    setStores(r.list);
+    setSnapshot(r.snap);
+    setStatus("ready");
+  }, []);
+
+  const fail = useCallback((e: unknown) => {
+    setError(errorMessage(e));
+    setStatus("error");
+  }, []);
+
+  const load = useCallback(
+    async (preferredId?: string) => {
+      setStatus("loading");
+      setError(null);
+      try {
+        apply(await fetchAll(preferredId));
+      } catch (e) {
+        fail(e);
+      }
+    },
+    [fetchAll, apply, fail]
+  );
+
+  useEffect(() => {
+    fetchAll().then(apply, fail);
+  }, [fetchAll, apply, fail]);
+
+  const storeId = snapshot?.store.id ?? null;
+
+  const requireStore = useCallback(() => {
+    if (!storeIdRef.current) throw new Error("No store selected");
+    return storeIdRef.current;
+  }, []);
+
+  /** Merge a product change returned by the repository into local state. */
+  const applyChange = useCallback((change: ProductChange) => {
+    setSnapshot((s) => {
+      if (!s) return s;
+      const exists = s.products.some((p) => p.id === change.product.id);
+      return {
+        ...s,
+        products: exists
+          ? s.products.map((p) => (p.id === change.product.id ? change.product : p))
+          : [...s.products, change.product],
+        movements: change.movement ? [...s.movements, change.movement] : s.movements,
+        activities: [change.activity, ...s.activities],
+      };
+    });
+  }, []);
+
+  /** Run a mutation; validation errors are re-thrown for forms to display. */
+  const run = useCallback(
+    async <T,>(fn: () => Promise<T>, success?: string): Promise<T> => {
+      try {
+        const result = await fn();
+        if (success) toast.success(success);
+        return result;
+      } catch (e) {
+        if (!(e instanceof ValidationError)) toast.error(errorMessage(e));
+        throw e;
+      }
+    },
+    []
+  );
+
+  const switchStore = useCallback((id: string) => void load(id), [load]);
+
+  const createStore = useCallback(
+    (input: StoreInput) =>
+      run(async () => {
+        const store = await repo.createStore(input);
+        await load(store.id);
+        return store;
+      }, `Switched to ${input.name}`),
+    [repo, run, load]
+  );
+
+  const updateStore = useCallback(
+    (input: StoreInput) =>
+      run(async () => {
+        const updated = await repo.updateStore(requireStore(), input);
+        setStores((list) => list.map((s) => (s.id === updated.id ? updated : s)));
+        setSnapshot((s) => (s ? { ...s, store: updated } : s));
+      }, "Store profile saved"),
+    [repo, run, requireStore]
+  );
+
+  const createProduct = useCallback(
+    (input: ProductInput) =>
+      run(async () => {
+        const change = await repo.createProduct(requireStore(), input);
+        applyChange(change);
+        return change.product;
+      }, `${input.name.trim()} added`),
+    [repo, run, requireStore, applyChange]
+  );
+
+  const updateProduct = useCallback(
+    (id: string, input: ProductInput) =>
+      run(async () => {
+        const change = await repo.updateProduct(requireStore(), id, input);
+        applyChange(change);
+        return change.product;
+      }, "Product saved"),
+    [repo, run, requireStore, applyChange]
+  );
+
+  const deleteProducts = useCallback(
+    (ids: string[]) =>
+      run(
+        async () => {
+          await repo.deleteProducts(requireStore(), ids);
+          const snap = await repo.loadSnapshot(requireStore());
+          setSnapshot(snap);
+        },
+        ids.length === 1 ? "Product deleted" : `${ids.length} products deleted`
+      ),
+    [repo, run, requireStore]
+  );
+
+  const recordMovement = useCallback(
+    (input: MovementInput) =>
+      run(async () => {
+        const change = await repo.recordMovement(requireStore(), input);
+        applyChange(change);
+        const verb =
+          input.type === "sale" ? "Sale recorded" : input.type === "restock" ? "Stock received" : "Stock adjusted";
+        toast.success(`${verb}: ${change.product.name} now ${change.product.quantity}`);
+      }),
+    [repo, run, requireStore, applyChange]
+  );
+
+  const setAlert = useCallback(
+    async (alert: InventoryAlert, statusValue: "resolved" | "dismissed") => {
+      await run(async () => {
+        const state = await repo.setAlertState(
+          requireStore(),
+          alert.key,
+          statusValue,
+          alert.product.quantity
+        );
+        setSnapshot((s) =>
+          s
+            ? { ...s, alertStates: [...s.alertStates.filter((a) => a.key !== state.key), state] }
+            : s
+        );
+      }, statusValue === "resolved" ? "Alert marked as resolved" : "Alert dismissed for 24 hours");
+    },
+    [repo, run, requireStore]
+  );
+
+  const resolveAlert = useCallback((a: InventoryAlert) => setAlert(a, "resolved"), [setAlert]);
+  const dismissAlert = useCallback((a: InventoryAlert) => setAlert(a, "dismissed"), [setAlert]);
+
+  const saveSettings = useCallback(
+    (partial: Partial<StoreSettings>, quiet = false) =>
+      run(async () => {
+        const current = snapshot?.settings;
+        if (!current) throw new Error("Settings not loaded");
+        const saved = await repo.saveSettings(requireStore(), { ...current, ...partial });
+        setSnapshot((s) => (s ? { ...s, settings: saved } : s));
+      }, quiet ? undefined : "Settings saved"),
+    [repo, run, requireStore, snapshot?.settings]
+  );
+
+  const loadDemoData = useCallback(
+    () =>
+      run(async () => {
+        await repo.loadDemoData(requireStore());
+        setSnapshot(await repo.loadSnapshot(requireStore()));
+      }, "Demo inventory loaded"),
+    [repo, run, requireStore]
+  );
+
+  const clearInventory = useCallback(
+    () =>
+      run(async () => {
+        await repo.clearInventory(requireStore());
+        setSnapshot(await repo.loadSnapshot(requireStore()));
+      }, "Inventory cleared"),
+    [repo, run, requireStore]
+  );
+
+  const settings = snapshot?.settings ?? null;
+  const products = useMemo(() => snapshot?.products ?? [], [snapshot?.products]);
+  const movements = useMemo(() => snapshot?.movements ?? [], [snapshot?.movements]);
+
+  const forecasts = useMemo(
+    () =>
+      forecastAll(products, movements, {
+        now,
+        windowDays: settings?.forecastWindowDays,
+        safetyStockDays: settings?.safetyStockDays,
+        orderCycleDays: settings?.orderCycleDays,
+      }),
+    [products, movements, now, settings?.forecastWindowDays, settings?.safetyStockDays, settings?.orderCycleDays]
+  );
+
+  const allAlerts = useMemo(
+    () =>
+      buildAlerts(products, forecasts, movements, {
+        overstockDays: settings?.overstockDays ?? 60,
+      }),
+    [products, forecasts, movements, settings?.overstockDays]
+  );
+
+  const alerts = useMemo(
+    () => allAlerts.filter((a) => !isAlertSuppressed(a, snapshot?.alertStates ?? [], now)),
+    [allAlerts, snapshot?.alertStates, now]
+  );
+
+  const stats = useMemo<InventoryStats>(() => {
+    let lowStock = 0;
+    let outOfStock = 0;
+    let totalUnits = 0;
+    for (const p of products) {
+      totalUnits += Math.max(0, p.quantity);
+      if (p.quantity <= 0) outOfStock++;
+      else if (p.quantity <= p.minStock) lowStock++;
+    }
+    return {
+      totalProducts: products.length,
+      totalUnits,
+      inventoryValue: inventoryValue(products, settings?.valuationMethod ?? "cost"),
+      retailValue: inventoryValue(products, "retail"),
+      lowStock,
+      outOfStock,
+      inStock: products.length - lowStock - outOfStock,
+    };
+  }, [products, settings?.valuationMethod]);
+
+  const exportCsv = useCallback(
+    (ids?: string[]) => {
+      if (!snapshot) return;
+      const list = ids ? products.filter((p) => ids.includes(p.id)) : products;
+      exportProductsCsv(list, forecasts, snapshot.store);
+      toast.success(`Exported ${list.length} product${list.length === 1 ? "" : "s"} to CSV`);
+    },
+    [snapshot, products, forecasts]
+  );
+
+  const value: InventoryContextValue = {
+    status,
+    error,
+    backend: repo.kind,
+    stores,
+    store: snapshot?.store ?? null,
+    settings,
+    products,
+    snapshot,
+    forecasts,
+    alerts,
+    allAlerts,
+    stats,
+    now,
+    retry: () => void load(storeId ?? undefined),
+    switchStore,
+    createStore,
+    updateStore,
+    createProduct,
+    updateProduct,
+    deleteProducts,
+    recordMovement,
+    resolveAlert,
+    dismissAlert,
+    saveSettings,
+    loadDemoData,
+    clearInventory,
+    exportCsv,
+    productForm,
+    openProductForm: (productId) =>
+      setProductForm(productId ? { mode: "edit", productId } : { mode: "create" }),
+    closeProductForm: () => setProductForm(null),
+    stockAction,
+    openStockAction: (productId, type, quantity) => setStockAction({ productId, type, quantity }),
+    closeStockAction: () => setStockAction(null),
+    detailProductId,
+    viewProduct: setDetailProductId,
+    closeProduct: () => setDetailProductId(null),
+  };
+
+  return <InventoryContext.Provider value={value}>{children}</InventoryContext.Provider>;
+}
+
+export function useInventory() {
+  const ctx = useContext(InventoryContext);
+  if (!ctx) throw new Error("useInventory must be used within InventoryProvider");
+  return ctx;
+}

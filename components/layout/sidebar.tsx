@@ -2,81 +2,43 @@
 
 import Link from "next/link";
 import { usePathname } from "next/navigation";
-import {
-  LayoutDashboard,
-  Package,
-  Bell,
-  BarChart3,
-  Settings,
-  Store,
-} from "lucide-react";
+import { Cloud, HardDrive } from "lucide-react";
+import { useInventory } from "@/context/inventory-context";
 import { cn } from "@/lib/utils";
-import { useProducts } from "@/hooks/use-products";
-
-const navItems = [
-  { href: "/", label: "Dashboard", icon: LayoutDashboard },
-  { href: "/products", label: "Products", icon: Package },
-  { href: "/alerts", label: "Alerts", icon: Bell, badge: "alerts" as const },
-  { href: "/analytics", label: "Analytics", icon: BarChart3 },
-  { href: "/settings", label: "Settings", icon: Settings },
-];
+import { Logo } from "./logo";
+import { NAV_ITEMS, isActive } from "./nav-items";
 
 export function Sidebar() {
   const pathname = usePathname();
-  const { stats } = useProducts();
-  const alertCount = stats.lowStockCount + stats.outOfStockCount;
+  const { alerts, backend, status } = useInventory();
+  const urgent = alerts.filter((a) => a.severity === "critical" || a.severity === "high").length;
 
   return (
-    <aside className="glass-sidebar hidden lg:flex lg:w-[260px] lg:shrink-0 lg:flex-col lg:border-r">
-      <div className="flex h-[4.5rem] items-center gap-3 border-b border-border/60 px-5">
-        <div className="logo-gradient flex h-10 w-10 items-center justify-center rounded-xl text-white shadow-lg">
-          <Store className="h-5 w-5" />
-        </div>
-        <div className="min-w-0">
-          <p
-            className="truncate font-bold tracking-tight"
-            style={{ fontFamily: "var(--font-syne)" }}
-          >
-            ShelfWatch
-          </p>
-          <p className="text-[11px] font-medium uppercase tracking-wider text-muted-foreground">
-            Stock intelligence
-          </p>
-        </div>
+    <aside className="sticky top-0 hidden h-dvh w-60 shrink-0 flex-col border-r bg-card lg:flex">
+      <div className="flex h-14 items-center px-4">
+        <Logo />
       </div>
 
-      <nav className="flex flex-1 flex-col gap-1 p-4">
-        <p className="mb-1 px-3 text-[10px] font-semibold uppercase tracking-widest text-muted-foreground">
-          Menu
-        </p>
-        {navItems.map(({ href, label, icon: Icon, badge }) => {
-          const active = pathname === href;
-          const count = badge === "alerts" ? alertCount : 0;
+      <nav className="flex-1 space-y-0.5 px-2.5 py-2" aria-label="Main">
+        {NAV_ITEMS.map(({ href, label, icon: Icon }) => {
+          const active = isActive(pathname, href);
           return (
             <Link
               key={href}
               href={href}
+              aria-current={active ? "page" : undefined}
               className={cn(
-                "group flex items-center justify-between gap-2 rounded-xl px-3 py-2.5 text-sm font-medium transition-all duration-200",
+                "group flex h-8 items-center gap-2.5 rounded-md px-2.5 text-[13.5px] font-medium transition-colors",
                 active
-                  ? "bg-primary text-primary-foreground nav-active-glow"
-                  : "text-muted-foreground hover:bg-accent hover:text-accent-foreground"
+                  ? "bg-muted text-foreground"
+                  : "text-muted-foreground hover:bg-muted/70 hover:text-foreground"
               )}
             >
-              <span className="flex items-center gap-3">
-                <Icon className="h-4 w-4 shrink-0" />
-                {label}
-              </span>
-              {count > 0 && (
-                <span
-                  className={cn(
-                    "flex h-5 min-w-5 items-center justify-center rounded-full px-1.5 text-[10px] font-bold tabular-nums",
-                    active
-                      ? "bg-primary-foreground/20 text-primary-foreground"
-                      : "bg-destructive/15 text-destructive"
-                  )}
-                >
-                  {count}
+              <Icon className={cn("size-4", active ? "text-primary" : "text-subtle-foreground group-hover:text-muted-foreground")} />
+              <span className="flex-1">{label}</span>
+              {href === "/alerts" && status === "ready" && urgent > 0 && (
+                <span className="tabular rounded-full bg-critical px-1.5 py-px text-[10.5px] font-semibold text-white">
+                  {urgent}
                 </span>
               )}
             </Link>
@@ -84,21 +46,23 @@ export function Sidebar() {
         })}
       </nav>
 
-      <div className="m-4 rounded-xl border border-primary/20 bg-primary/5 p-4">
-        <p className="text-xs leading-relaxed text-muted-foreground">
-          <span className="font-semibold text-foreground">
-            {stats.totalUnits}
-          </span>{" "}
-          units ·{" "}
-          <span className="font-semibold text-primary">
-            {stats.inventoryValue.toLocaleString("en-US", {
-              style: "currency",
-              currency: "USD",
-              maximumFractionDigits: 0,
-            })}
-          </span>{" "}
-          inventory value
-        </p>
+      <div className="border-t p-3">
+        <Link
+          href="/settings#data"
+          className="flex items-center gap-2.5 rounded-md px-2 py-1.5 text-xs text-muted-foreground transition-colors hover:bg-muted"
+        >
+          {backend === "cloudflare" ? <Cloud className="size-3.5" /> : <HardDrive className="size-3.5" />}
+          <span className="flex-1">
+            {backend === "cloudflare" ? "Cloudflare sync" : "Saved on this device"}
+          </span>
+          <span
+            className={cn(
+              "size-1.5 rounded-full",
+              status === "error" ? "bg-critical" : status === "loading" ? "bg-caution" : "bg-success"
+            )}
+            aria-label={status === "error" ? "Connection error" : status === "loading" ? "Loading" : "Connected"}
+          />
+        </Link>
       </div>
     </aside>
   );
