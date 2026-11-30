@@ -4,8 +4,9 @@ import { useState } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useTheme } from "next-themes";
-import { Bell, Check, ChevronsUpDown, Download, Monitor, Moon, Plus, Settings, Store as StoreIcon, Sun, UserRound } from "lucide-react";
+import { Bell, Check, LogOut, ChevronsUpDown, Download, Monitor, Moon, Plus, Settings, Store as StoreIcon, Sun, UserRound } from "lucide-react";
 import { useInventory } from "@/context/inventory-context";
+import { useAuth } from "@/context/auth-context";
 import {
   DropdownMenu,
   DropdownMenuContent,
@@ -199,8 +200,9 @@ export function NotificationsMenu() {
 
 export function ProfileMenu() {
   const { settings, store, exportCsv } = useInventory();
+  const { user, signOut } = useAuth();
   const { theme, setTheme } = useTheme();
-  const name = settings?.ownerName || "Shop owner";
+  const name = user?.name || settings?.ownerName || "Shop owner";
 
   return (
     <DropdownMenu>
@@ -209,14 +211,14 @@ export function ProfileMenu() {
         aria-label="Account menu"
       >
         <span className="flex size-7 items-center justify-center rounded-full bg-primary text-[11px] font-semibold text-primary-foreground">
-          {settings?.ownerName ? initials(settings.ownerName) : <UserRound className="size-4" />}
+          {name !== "Shop owner" ? initials(name) : <UserRound className="size-4" />}
         </span>
       </DropdownMenuTrigger>
       <DropdownMenuContent className="w-60">
         <div className="px-2 py-1.5">
           <p className="truncate text-[13px] font-medium">{name}</p>
           <p className="truncate text-xs text-muted-foreground">
-            {settings?.ownerEmail || settings?.ownerRole || "Owner"} · {store?.name}
+            {user?.email || settings?.ownerEmail || settings?.ownerRole || "Owner"} · {store?.name}
           </p>
         </div>
         <DropdownMenuSeparator />
@@ -233,6 +235,14 @@ export function ProfileMenu() {
           <DropdownMenuRadioItem value="dark"><Moon /> Dark</DropdownMenuRadioItem>
           <DropdownMenuRadioItem value="system"><Monitor /> System</DropdownMenuRadioItem>
         </DropdownMenuRadioGroup>
+        {user && (
+          <>
+            <DropdownMenuSeparator />
+            <DropdownMenuItem onSelect={() => void signOut()}>
+              <LogOut /> Sign out
+            </DropdownMenuItem>
+          </>
+        )}
       </DropdownMenuContent>
     </DropdownMenu>
   );

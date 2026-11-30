@@ -45,7 +45,8 @@ export interface InventoryStats {
 }
 
 interface InventoryContextValue {
-  status: "loading" | "ready" | "error";
+  /** "setup": signed in but no shop yet (show the shop setup screen). */
+  status: "loading" | "ready" | "error" | "setup";
   error: string | null;
   backend: "local" | "cloudflare";
   stores: Store[];
@@ -61,6 +62,8 @@ interface InventoryContextValue {
   retry: () => void;
   switchStore: (id: string) => void;
   createStore: (input: StoreInput) => Promise<Store>;
+  /** Create the account's first shop, optionally filled with sample data. */
+  setupFirstStore: (input: StoreInput, withDemoData: boolean) => Promise<void>;
   updateStore: (input: StoreInput) => Promise<void>;
   createProduct: (input: ProductInput) => Promise<Product>;
   updateProduct: (id: string, input: ProductInput) => Promise<Product>;
@@ -93,7 +96,7 @@ function errorMessage(e: unknown): string {
 
 export function InventoryProvider({ children }: { children: React.ReactNode }) {
   const repo = useMemo(() => getRepository(), []);
-  const [status, setStatus] = useState<"loading" | "ready" | "error">("loading");
+  const [status, setStatus] = useState<"loading" | "ready" | "error" | "setup">("loading");
   const [error, setError] = useState<string | null>(null);
   const [stores, setStores] = useState<Store[]>([]);
   const [snapshot, setSnapshot] = useState<Snapshot | null>(null);
@@ -113,6 +116,8 @@ export function InventoryProvider({ children }: { children: React.ReactNode }) {
   const fetchAll = useCallback(
     async (preferredId?: string) => {
         let list = await repo.listStores();
+        // A new account has no shop yet: the setup screen creates the first one.
+        if (list.length === 0 && repo.kind === "cloudflare") return { list, snap: null };
         if (list.length === 0) {
           const created = await repo.createStore({
             name: "My Shop",
@@ -137,7 +142,14 @@ export function InventoryProvider({ children }: { children: React.ReactNode }) {
     [repo]
   );
 
-  const apply = useCallback((r: { list: Store[]; snap: Snapshot }) => {
+  const apply = useCallback((r: { list: Store[]; snap: Snapshot | null }) => {
+    if (!r.snap) {
+      storeIdRef.current = null;
+      setStores([]);
+      setSnapshot(null);
+      setStatus("setup");
+      return;
+    }
     storeIdRef.current = r.snap.store.id;
     localStorage.setItem(ACTIVE_STORE_KEY, r.snap.store.id);
     setStores(r.list);
@@ -214,6 +226,16 @@ export function InventoryProvider({ children }: { children: React.ReactNode }) {
         await load(store.id);
         return store;
       }, `Switched to ${input.name}`),
+    [repo, run, load]
+  );
+
+  const setupFirstStore = useCallback(
+    (input: StoreInput, withDemoData: boolean) =>
+      run(async () => {
+        const store = await repo.createStore(input);
+        if (withDemoData) await repo.loadDemoData(store.id);
+        await load(store.id);
+      }, `${input.name.trim()} is ready`),
     [repo, run, load]
   );
 
@@ -398,6 +420,7 @@ export function InventoryProvider({ children }: { children: React.ReactNode }) {
     retry: () => void load(storeId ?? undefined),
     switchStore,
     createStore,
+    setupFirstStore,
     updateStore,
     createProduct,
     updateProduct,

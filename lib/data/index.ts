@@ -2,16 +2,21 @@ import { HttpRepository } from "./http-repository";
 import { LocalRepository } from "./local-repository";
 import type { InventoryRepository } from "./repository";
 
+/**
+ * "cloudflare": accounts + data on the ShelfWatch Worker (same origin, or
+ *   NEXT_PUBLIC_API_URL if the API lives elsewhere).
+ * anything else: no accounts, data kept in this browser (demo / offline).
+ */
+export const BACKEND: "cloudflare" | "local" =
+  process.env.NEXT_PUBLIC_BACKEND === "cloudflare" ? "cloudflare" : "local";
+
+export const API_BASE = process.env.NEXT_PUBLIC_API_URL ?? "";
+
 let instance: InventoryRepository | null = null;
 
-/**
- * Cloudflare backend when NEXT_PUBLIC_API_URL is set at build time,
- * browser storage otherwise.
- */
 export function getRepository(): InventoryRepository {
   if (!instance) {
-    const url = process.env.NEXT_PUBLIC_API_URL;
-    instance = url ? new HttpRepository(url) : new LocalRepository();
+    instance = BACKEND === "cloudflare" ? new HttpRepository(API_BASE) : new LocalRepository();
   }
   return instance;
 }

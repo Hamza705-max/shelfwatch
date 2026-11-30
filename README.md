@@ -4,7 +4,7 @@ Inventory management for small shops, spaza shops, convenience stores and
 independent retailers. Track stock, record sales and deliveries, and get
 restocking forecasts based on your real sales history.
 
-**Live:** https://shelfwatch.hamza-shelfwatch.workers.dev · **API:** https://shelfwatch-api.hamza-shelfwatch.workers.dev · **Repo:** [github.com/Hamza705-max/shelfwatch](https://github.com/Hamza705-max/shelfwatch)
+**Live:** https://shelfwatch.hamza-shelfwatch.workers.dev · **Repo:** [github.com/Hamza705-max/shelfwatch](https://github.com/Hamza705-max/shelfwatch)
 
 ## Pages
 
@@ -16,7 +16,7 @@ restocking forecasts based on your real sales history.
 | **Analytics** | Sales (revenue, units, profit, trends vs previous period), inventory (value, turnover, dead stock, categories), forecast (stockouts in 7/14/30 days, purchase plan and spend) |
 | **Settings** | Store profile, forecasting rules, notification preferences, account, data and sync |
 
-Also: multiple stores, global product search (Ctrl K), notification menu, dark mode, CSV export.
+Also: accounts (sign up, sign in, shop setup; each account sees only its own shops), multiple stores, global product search (Ctrl K), notification menu, dark mode, CSV export.
 
 ## Restocking engine
 
@@ -48,31 +48,26 @@ worker/         Cloudflare Worker + D1 backend
 ```
 
 The UI talks only to the `InventoryRepository` interface in `lib/data`. With
-`NEXT_PUBLIC_API_URL` set, data goes to the Cloudflare Worker; otherwise it is
-kept in browser storage (useful for demos and offline use). See
-[worker/README.md](worker/README.md) for the backend.
+`NEXT_PUBLIC_BACKEND=cloudflare` (set in `.env.production`), the app uses
+accounts and the Cloudflare API on the same origin; otherwise it runs in
+browser-only mode with no accounts. See [worker/README.md](worker/README.md).
 
 ## Getting started
 
 ```bash
 npm install
-npm run dev
+cd worker && npm install && npx cf dev --port 8788   # local API + test database
+npm run dev                                          # in the project root
 ```
 
-Open http://localhost:3000. A demo store with 60 days of sample sales loads on
-first run; you can start empty from the welcome screen or Settings.
-
-To use the Cloudflare backend, add to `.env.local`:
-
-```
-NEXT_PUBLIC_API_URL=https://shelfwatch-api.<subdomain>.workers.dev
-```
+Open http://localhost:3000, create an account and set up a shop. With
+`NEXT_PUBLIC_BACKEND=cloudflare` in `.env.local` the dev server proxies `/api`
+to the local Worker. Without it, the app runs in browser-only mode.
 
 ## Deploying
 
-The web app is a static export (`output: "export"`) served from Cloudflare;
-see [site/README.md](site/README.md). The API is a separate Worker; see
-[worker/README.md](worker/README.md).
+`npm run build` (static export to `out/`), then `npx cf deploy` in `worker/`.
+One Worker serves both the app and the API; see [worker/README.md](worker/README.md).
 
 ## Tech stack
 
