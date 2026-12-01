@@ -16,7 +16,9 @@ restocking forecasts based on your real sales history.
 | **Analytics** | Sales (revenue, units, profit, trends vs previous period), inventory (value, turnover, dead stock, categories), forecast (stockouts in 7/14/30 days, purchase plan and spend) |
 | **Settings** | Store profile, forecasting rules, notification preferences, account, data and sync |
 
-Also: accounts (sign up, sign in, shop setup; each account sees only its own shops), multiple stores, global product search (Ctrl K), notification menu, dark mode, CSV export.
+Also: accounts (sign up, sign in, shop setup, change password, delete account; each account sees only its own shops), a first-run setup guide, installable on phones (Add to Home screen), privacy policy and terms pages, multiple stores, global product search (Ctrl K), notification menu, dark mode, CSV export.
+
+Security: hashed passwords, HttpOnly session cookies, rate limits on sign-up/sign-in/uploads, fair-use caps, cross-site request protection, and security headers (CSP, HSTS, frame blocking). See [worker/README.md](worker/README.md#accounts-and-security).
 
 ## Restocking engine
 

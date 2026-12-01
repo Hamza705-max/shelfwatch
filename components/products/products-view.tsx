@@ -300,7 +300,7 @@ export function ProductsView() {
                         <input type="checkbox" checked={allOnPage} onChange={toggleAll} aria-label="Select all on this page" className="size-3.5 align-middle" />
                       </th>
                       <Th k="name" sort={sort} onSort={headerSort}>Product</Th>
-                      <Th k="sku" sort={sort} onSort={headerSort}>SKU</Th>
+                      <Th k="sku" sort={sort} onSort={headerSort}>Code</Th>
                       <Th k="category" sort={sort} onSort={headerSort} className="hidden 2xl:table-cell">Category</Th>
                       <Th k="sellingPrice" align="right" sort={sort} onSort={headerSort}>Price</Th>
                       <Th k="costPrice" align="right" sort={sort} onSort={headerSort}>Cost</Th>

@@ -125,11 +125,11 @@ export function validateProduct(
 
   if (!name) errors.name = "Product name is required";
   else if (name.length > 120) errors.name = "Keep the name under 120 characters";
-  if (!sku) errors.sku = "SKU or barcode is required";
+  if (!sku) errors.sku = "Enter a barcode or product code";
   else if (
     existing.some((p) => p.id !== ignoreId && p.sku.toUpperCase() === sku)
   )
-    errors.sku = "Another product already uses this SKU";
+    errors.sku = "Another product already uses this code";
   if (!CATEGORIES.includes(input.category)) errors.category = "Choose a category";
   if (!(costPrice >= 0)) errors.costPrice = "Enter a cost price of 0 or more";
   if (!(sellingPrice >= 0)) errors.sellingPrice = "Enter a selling price of 0 or more";
@@ -140,7 +140,7 @@ export function validateProduct(
   if (!Number.isInteger(minStock) || minStock < 0)
     errors.minStock = "Enter a whole number of 0 or more";
   if (!Number.isInteger(leadTimeDays) || leadTimeDays < 0 || leadTimeDays > 120)
-    errors.leadTimeDays = "Enter 0–120 days";
+    errors.leadTimeDays = "Enter 0–120 days for delivery time";
   if (!(expectedDailySales >= 0))
     errors.expectedDailySales = "Enter 0 or more";
   const imageUrl = String(input.imageUrl ?? "").trim();

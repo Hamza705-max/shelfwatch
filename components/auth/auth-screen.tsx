@@ -120,6 +120,18 @@ export function AuthScreen() {
         <Button type="submit" className="w-full" size="lg" loading={busy}>
           {mode === "signup" ? "Create account" : "Sign in"}
         </Button>
+        {mode === "signup" && (
+          <p className="text-center text-xs text-muted-foreground">
+            By creating an account you agree to the{" "}
+            <a href="/terms" className="underline underline-offset-2 hover:text-foreground">Terms</a> and{" "}
+            <a href="/privacy" className="underline underline-offset-2 hover:text-foreground">Privacy policy</a>.
+          </p>
+        )}
+        {mode === "signin" && (
+          <p className="text-center text-xs text-muted-foreground">
+            Forgot your password? Email reset isn&apos;t available yet. If you&apos;re signed in on another device, you can change it in Settings → Account.
+          </p>
+        )}
       </form>
 
       <p className="mt-6 text-center text-[13px] text-muted-foreground">

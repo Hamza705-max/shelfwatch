@@ -49,6 +49,7 @@ import {
   changePassword,
   clearCookie,
   currentUser,
+  passwordMatches,
   requireUser,
   sessionCookie,
   signIn,
@@ -82,6 +83,75 @@ const HISTORY_DAYS = 180;
 const ACTIVITY_LIMIT = 200;
 const MAX_BODY_BYTES = 64 * 1024;
 const MAX_IMAGE_BYTES = 1024 * 1024;
+// Fair-use limits: generous for a real shop, but stop one account filling the database.
+const MAX_STORES_PER_USER = 10;
+const MAX_PRODUCTS_PER_STORE = 5000;
+const MAX_PHOTOS_PER_STORE = 5000;
+const MAX_PHOTO_UPLOADS_PER_HOUR = 200;
+
+/** The visitor's IP as Cloudflare reports it ("local" in development). */
+function clientIp(req: Request): string {
+  return req.headers.get("cf-connecting-ip") ?? "local";
+}
+
+/**
+ * Sliding-window limit stored in D1: at most `max` events per `key` within
+ * `windowMs`. Throws a friendly 429 when exceeded.
+ */
+async function rateLimit(db: D1Database, key: string, max: number, windowMs: number, message: string): Promise<void> {
+  const now = Date.now();
+  const since = new Date(now - windowMs).toISOString();
+  const row = await db
+    .prepare(`SELECT COUNT(*) AS n FROM rate_limits WHERE key = ? AND created_at > ?`)
+    .bind(key, since)
+    .first<{ n: number }>();
+  if ((row?.n ?? 0) >= max) throw new HttpError(429, message);
+  const stmts = [db.prepare(`INSERT INTO rate_limits (key, created_at) VALUES (?, ?)`).bind(key, new Date(now).toISOString())];
+  // Occasionally clear out entries older than a day.
+  if (Math.random() < 0.02) {
+    const dayAgo = new Date(now - 86_400_000).toISOString();
+    stmts.push(db.prepare(`DELETE FROM rate_limits WHERE created_at < ?`).bind(dayAgo));
+    stmts.push(db.prepare(`DELETE FROM login_attempts WHERE created_at < ?`).bind(dayAgo));
+    stmts.push(db.prepare(`DELETE FROM sessions WHERE expires_at < ?`).bind(new Date(now).toISOString()));
+  }
+  await db.batch(stmts);
+}
+
+async function capCount(db: D1Database, sql: string, args: unknown[], max: number, message: string): Promise<void> {
+  const row = await db.prepare(sql).bind(...args).first<{ n: number }>();
+  if ((row?.n ?? 0) >= max) throw new HttpError(409, message);
+}
+
+async function photoLimits(db: D1Database, userId: string, storeId: string): Promise<void> {
+  await capCount(db, `SELECT COUNT(*) AS n FROM images WHERE store_id = ?`, [storeId], MAX_PHOTOS_PER_STORE, "This shop has reached its photo limit.");
+  await rateLimit(db, `photo:${userId}`, MAX_PHOTO_UPLOADS_PER_HOUR, 60 * 60_000, "Too many photos uploaded in the last hour. Try again later.");
+}
+
+/** Delete the account and everything in its shops. Needs the current password. */
+async function deleteAccount(db: D1Database, user: User, body: { password?: unknown }): Promise<void> {
+  if (!(await passwordMatches(db, user.id, String(body.password ?? "")))) {
+    throw new ValidationError({ password: "Password is incorrect" });
+  }
+  const owned = `(SELECT id FROM stores WHERE owner_id = ?)`;
+  await db.batch([
+    ...["images", "movements", "activities", "alert_states", "store_settings", "products"].map((t) =>
+      db.prepare(`DELETE FROM ${t} WHERE store_id IN ${owned}`).bind(user.id)
+    ),
+    db.prepare(`DELETE FROM stores WHERE owner_id = ?`).bind(user.id),
+    db.prepare(`DELETE FROM sessions WHERE user_id = ?`).bind(user.id),
+    db.prepare(`DELETE FROM login_attempts WHERE email = ?`).bind(user.email),
+    db.prepare(`DELETE FROM users WHERE id = ?`).bind(user.id),
+  ]);
+}
+
+/** Security headers added to every API response. */
+const API_SECURITY_HEADERS: Record<string, string> = {
+  "x-content-type-options": "nosniff",
+  "x-frame-options": "DENY",
+  "referrer-policy": "strict-origin-when-cross-origin",
+  "content-security-policy": "default-src 'none'; frame-ancestors 'none'",
+  "strict-transport-security": "max-age=31536000; includeSubDomains",
+};
 const IMAGE_TYPES = ["image/jpeg", "image/png", "image/webp"];
 
 /** Check the file's magic bytes match its declared type. */
@@ -325,7 +395,7 @@ async function commitChange(
   } catch (e) {
     const msg = String((e as Error).message);
     if (msg.includes("CHECK constraint")) throw new ValidationError({ quantity: "Not enough stock for this change" });
-    if (msg.includes("UNIQUE constraint")) throw new ValidationError({ sku: "Another product already uses this SKU" });
+    if (msg.includes("UNIQUE constraint")) throw new ValidationError({ sku: "Another product already uses this code" });
     throw e;
   }
   // Return the stored row: quantity may differ if another device changed stock meanwhile.
@@ -361,12 +431,18 @@ async function route(req: Request, env: Env): Promise<unknown> {
   if (parts[1] === "auth") {
     const action = parts[2];
     if (action === "signup" && method === "POST") {
+      await rateLimit(db, `signup:${clientIp(req)}`, 5, 60 * 60_000, "Too many new accounts from this connection. Try again in an hour.");
       const { user, token } = await signUp(db, await readJson(req));
       return withCookie({ user }, sessionCookie(token, secure));
     }
     if (action === "login" && method === "POST") {
+      await rateLimit(db, `login:${clientIp(req)}`, 30, 15 * 60_000, "Too many sign-in attempts. Wait 15 minutes and try again.");
       const { user, token } = await signIn(db, await readJson(req));
       return withCookie({ user }, sessionCookie(token, secure));
+    }
+    if (action === "delete" && method === "POST") {
+      await deleteAccount(db, await requireUser(db, req), await readJson(req));
+      return withCookie({ ok: true }, clearCookie(secure));
     }
     if (action === "logout" && method === "POST") {
       await signOut(db, req);
@@ -405,7 +481,9 @@ async function route(req: Request, env: Env): Promise<unknown> {
         "content-type": s(row.content_type),
         // Photo ids never change content, so the browser can keep them.
         "cache-control": "private, max-age=31536000, immutable",
-        "x-content-type-options": "nosniff",
+        ...API_SECURITY_HEADERS,
+        // Photos are shown in <img> on our own pages only.
+        "cross-origin-resource-policy": "same-origin",
       },
     });
   }
@@ -423,6 +501,7 @@ async function route(req: Request, env: Env): Promise<unknown> {
       return results.map(toStore);
     }
     if (method === "POST") {
+      await capCount(db, `SELECT COUNT(*) AS n FROM stores WHERE owner_id = ?`, [user.id], MAX_STORES_PER_USER, `You can have up to ${MAX_STORES_PER_USER} shops.`);
       const store = makeStore(await readJson<StoreInput>(req));
       const settings = { ...defaultSettings(store.id), ownerName: user.name, ownerEmail: user.email, onboardingComplete: true };
       await db.batch([
@@ -471,6 +550,7 @@ async function route(req: Request, env: Env): Promise<unknown> {
   if (sub === "products") {
     const id = parts[4];
     if (!id && method === "POST") {
+      await capCount(db, `SELECT COUNT(*) AS n FROM products WHERE store_id = ?`, [storeId], MAX_PRODUCTS_PER_STORE, `A shop can have up to ${MAX_PRODUCTS_PER_STORE.toLocaleString("en")} products.`);
       const change = createProduct(storeId, await readJson<ProductInput>(req), await listProducts(db, storeId));
       return commitChange(db, change, "insert");
     }
@@ -563,6 +643,7 @@ async function route(req: Request, env: Env): Promise<unknown> {
   // (Open Food Facts only) into the shop's storage, so customers' browsers never
   // load images from a third party.
   if (sub === "images" && parts[4] === "import" && method === "POST") {
+    await photoLimits(db, user.id, storeId);
     const { url } = await readJson<{ url?: unknown }>(req);
     let target: URL;
     try {
@@ -598,6 +679,7 @@ async function route(req: Request, env: Env): Promise<unknown> {
 
   // POST /api/stores/:sid/images: raw JPEG/PNG/WebP body (the app resizes photos first).
   if (sub === "images" && !parts[4] && method === "POST") {
+    await photoLimits(db, user.id, storeId);
     const type = (req.headers.get("content-type") ?? "").split(";")[0].trim().toLowerCase();
     if (!IMAGE_TYPES.includes(type)) throw new ValidationError({ imageUrl: "Use a JPEG, PNG or WebP photo" });
     const declared = Number(req.headers.get("content-length") ?? 0);
@@ -641,7 +723,7 @@ function withCookie(body: unknown, cookie: string) {
 function json(body: unknown, status: number, headers: Record<string, string> = {}) {
   return new Response(JSON.stringify(body), {
     status,
-    headers: { "content-type": "application/json; charset=utf-8", "cache-control": "no-store", ...headers },
+    headers: { "content-type": "application/json; charset=utf-8", "cache-control": "no-store", ...API_SECURITY_HEADERS, ...headers },
   });
 }
 

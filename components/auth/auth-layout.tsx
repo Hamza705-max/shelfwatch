@@ -1,3 +1,4 @@
+import Link from "next/link";
 import { BellRing, LineChart, PackageSearch } from "lucide-react";
 import { LogoMark } from "@/components/layout/logo";
 
@@ -42,6 +43,10 @@ export function AuthLayout({ children }: { children: React.ReactNode }) {
             ShelfWatch
           </div>
           {children}
+          <p className="mt-10 flex justify-center gap-4 text-xs text-subtle-foreground">
+            <Link href="/privacy" className="hover:text-foreground">Privacy</Link>
+            <Link href="/terms" className="hover:text-foreground">Terms</Link>
+          </p>
         </div>
       </main>
     </div>

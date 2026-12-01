@@ -23,6 +23,8 @@ interface AuthContextValue {
   signOut: () => Promise<void>;
   updateName: (name: string) => Promise<void>;
   changePassword: (currentPassword: string, newPassword: string) => Promise<void>;
+  /** Permanently delete the account and all its shops. Needs the password. */
+  deleteAccount: (password: string) => Promise<void>;
 }
 
 const AuthContext = createContext<AuthContextValue | null>(null);
@@ -99,6 +101,13 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     },
     changePassword: async (currentPassword, newPassword) => {
       await api("POST", "/api/auth/password", { currentPassword, newPassword });
+    },
+    deleteAccount: async (password) => {
+      await api("POST", "/api/auth/delete", { password });
+      localStorage.removeItem("shelfwatch:activeStore");
+      localStorage.removeItem(HAS_ACCOUNT_KEY);
+      setUser(null);
+      setStatus("signed_out");
     },
   };
 

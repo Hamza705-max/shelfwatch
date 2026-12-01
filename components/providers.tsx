@@ -1,6 +1,8 @@
 "use client";
 
+import { usePathname } from "next/navigation";
 import { Loader2 } from "lucide-react";
+import { PUBLIC_PATHS } from "@/lib/site";
 import { Toaster } from "sonner";
 import { ThemeProvider } from "@/components/theme-provider";
 import { AppShell } from "@/components/layout/app-shell";
@@ -22,6 +24,10 @@ function FullScreen({ children }: { children: React.ReactNode }) {
 /** Signed out: sign-in screen. Signed in (or local mode): the app. */
 function AuthGate({ children }: { children: React.ReactNode }) {
   const { status, user, error, retry } = useAuth();
+  const pathname = usePathname();
+
+  // Privacy and terms are readable by anyone, signed in or not.
+  if (PUBLIC_PATHS.includes(pathname)) return <>{children}</>;
 
   if (status === "checking") {
     return (

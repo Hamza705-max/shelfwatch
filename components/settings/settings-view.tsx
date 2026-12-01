@@ -11,6 +11,7 @@ import { PageHeader } from "@/components/layout/page-header";
 import { Card, CardBody, CardFooter, CardHeader } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
 import { ConfirmDialog } from "@/components/ui/confirm-dialog";
+import { Dialog, DialogBody, DialogContent, DialogFooter } from "@/components/ui/dialog";
 import { Field, Input, NativeSelect } from "@/components/ui/input";
 import { Skeleton, Switch } from "@/components/ui/primitives";
 import { Badge } from "@/components/ui/badge";
@@ -219,16 +220,16 @@ function InventorySection() {
           <Field label="Default minimum stock" htmlFor="inv-min" hint="Pre-filled on new products." error={errors.defaultMinStock}>
             <Input id="inv-min" type="number" min={0} value={form.defaultMinStock} onChange={num("defaultMinStock")} className="tabular" aria-invalid={!!errors.defaultMinStock} />
           </Field>
-          <Field label="Default supplier lead time (days)" htmlFor="inv-lead" hint="Pre-filled on new products." error={errors.defaultLeadTimeDays}>
+          <Field label="Usual delivery time (days)" htmlFor="inv-lead" hint="Days from ordering to delivery. Pre-filled on new products." error={errors.defaultLeadTimeDays}>
             <Input id="inv-lead" type="number" min={0} value={form.defaultLeadTimeDays} onChange={num("defaultLeadTimeDays")} className="tabular" aria-invalid={!!errors.defaultLeadTimeDays} />
           </Field>
-          <Field label="Safety stock (days of sales)" htmlFor="inv-safety" hint="Buffer kept on top of lead-time demand." error={errors.safetyStockDays}>
+          <Field label="Extra stock to keep (days of sales)" htmlFor="inv-safety" hint="A buffer in case sales are higher or a delivery is late." error={errors.safetyStockDays}>
             <Input id="inv-safety" type="number" min={0} value={form.safetyStockDays} onChange={num("safetyStockDays")} className="tabular" aria-invalid={!!errors.safetyStockDays} />
           </Field>
-          <Field label="Order cycle (days)" htmlFor="inv-cycle" hint="How often you place orders. Orders cover this plus lead time." error={errors.orderCycleDays}>
+          <Field label="How often you order (days)" htmlFor="inv-cycle" hint="Suggested orders last until your next order arrives." error={errors.orderCycleDays}>
             <Input id="inv-cycle" type="number" min={1} value={form.orderCycleDays} onChange={num("orderCycleDays")} className="tabular" aria-invalid={!!errors.orderCycleDays} />
           </Field>
-          <Field label="Forecast window" htmlFor="inv-window" hint="How much sales history the averages use.">
+          <Field label="Sales history to use" htmlFor="inv-window" hint="How many recent days the forecasts look at.">
             <NativeSelect id="inv-window" value={form.forecastWindowDays} onChange={(e) => setForm({ ...form, forecastWindowDays: Number(e.target.value) })}>
               <option value={14}>Last 14 days (reacts fast)</option>
               <option value={28}>Last 28 days (recommended)</option>
@@ -300,6 +301,7 @@ function ThemeField() {
 /** Signed-in account: name, email, password, sign out. */
 function CloudAccount() {
   const { user, updateName, changePassword, signOut } = useAuth();
+  const [deleting, setDeleting] = useState(false);
   const [name, setName] = useState(user?.name ?? "");
   const [nameError, setNameError] = useState<string>();
   const [savingName, setSavingName] = useState(false);
@@ -384,7 +386,78 @@ function CloudAccount() {
           <LogOut /> Sign out
         </Button>
       </div>
+
+      <div className="mt-6 rounded-lg border border-critical-border p-4">
+        <p className="text-[13px] font-medium text-critical">Delete account</p>
+        <p className="mt-0.5 text-[13px] text-muted-foreground">
+          Permanently deletes your account, all your shops, products, sales history and photos. Export a CSV first if you need a copy.
+        </p>
+        <Button variant="destructive-outline" size="sm" className="mt-3" onClick={() => setDeleting(true)}>
+          <Trash2 /> Delete my account
+        </Button>
+      </div>
+      <DeleteAccountDialog open={deleting} onOpenChange={setDeleting} />
     </Section>
+  );
+}
+
+/** Asks for the password and a typed confirmation before deleting everything. */
+function DeleteAccountDialog({ open, onOpenChange }: { open: boolean; onOpenChange: (v: boolean) => void }) {
+  const { deleteAccount } = useAuth();
+  const [password, setPassword] = useState("");
+  const [confirmText, setConfirmText] = useState("");
+  const [error, setError] = useState<string>();
+  const [busy, setBusy] = useState(false);
+  const ready = password.length > 0 && confirmText.trim().toUpperCase() === "DELETE";
+
+  return (
+    <Dialog
+      open={open}
+      onOpenChange={(o) => {
+        if (busy) return;
+        onOpenChange(o);
+        if (!o) {
+          setPassword("");
+          setConfirmText("");
+          setError(undefined);
+        }
+      }}
+    >
+      <DialogContent size="sm" title="Delete your account?" description="This can't be undone.">
+        <form
+          noValidate
+          onSubmit={async (e) => {
+            e.preventDefault();
+            if (!ready) return;
+            setBusy(true);
+            setError(undefined);
+            try {
+              await deleteAccount(password);
+              toast.success("Your account and data have been deleted.");
+            } catch (err) {
+              setError(err instanceof ValidationError ? Object.values(err.fields)[0] : err instanceof Error ? err.message : "Couldn't delete the account");
+              setBusy(false);
+            }
+          }}
+        >
+          <DialogBody className="space-y-4">
+            <p className="text-[13px] text-muted-foreground">
+              All your shops, products, sales history and photos will be permanently deleted, and you&apos;ll be signed out.
+            </p>
+            <Field label="Your password" htmlFor="del-password" error={error}>
+              <Input id="del-password" type="password" value={password} onChange={(e) => setPassword(e.target.value)} autoComplete="current-password" aria-invalid={!!error} />
+            </Field>
+            <Field label='Type "DELETE" to confirm' htmlFor="del-confirm">
+              <Input id="del-confirm" value={confirmText} onChange={(e) => setConfirmText(e.target.value)} autoComplete="off" />
+            </Field>
+          </DialogBody>
+          <DialogFooter>
+            <Button type="button" variant="outline" onClick={() => onOpenChange(false)} disabled={busy}>Cancel</Button>
+            <Button type="submit" variant="destructive" disabled={!ready} loading={busy}>Delete everything</Button>
+          </DialogFooter>
+        </form>
+      </DialogContent>
+    </Dialog>
   );
 }
 
