@@ -32,6 +32,16 @@ worker/
 - **Cross-site requests**: writes whose `Origin` isn't the site itself are
   refused (besides the `SameSite` cookie).
 - Changing a password signs out the account's other devices.
+- **Rate limits** (per connection, from Cloudflare's `CF-Connecting-IP`): 5 sign-ups
+  per hour, 30 sign-in attempts per 15 minutes, 200 photo uploads per account per hour.
+- **Fair-use caps**: 10 shops per account, 5,000 products and 5,000 photos per shop.
+- **Delete account** (`POST /api/auth/delete`, needs the password) removes the user,
+  sessions and every row in their shops.
+- **Security headers**: API responses set `nosniff`, `DENY` framing, a `default-src 'none'`
+  CSP, HSTS and a strict referrer policy. The web app's pages get a CSP, HSTS,
+  Permissions-Policy (camera for this site only) and more from `public/_headers`.
+- Expired sessions, old rate-limit rows and failed sign-in records older than a day are
+  cleaned up automatically.
 - Not yet available: password reset by email (no email service is set up).
 
 ## Product photos
@@ -77,6 +87,7 @@ missing or expired sessions return `401`.
 | POST | `/api/auth/logout` | Ends the session |
 | GET / PUT | `/api/auth/me` | Current account / change name |
 | POST | `/api/auth/password` | `{ currentPassword, newPassword }` |
+| POST | `/api/auth/delete` | `{ password }`, deletes the account and all its data |
 | GET / POST | `/api/stores` | The account's shops / create a shop |
 | PUT | `/api/stores/:sid` | Update shop profile |
 | GET | `/api/stores/:sid/snapshot` | Shop, settings, products, 180 days of movements, activity, alert states |

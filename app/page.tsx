@@ -8,7 +8,7 @@ import { useAuth } from "@/context/auth-context";
 import { useMounted } from "@/lib/use-mounted";
 import { PageHeader } from "@/components/layout/page-header";
 import { Button } from "@/components/ui/button";
-
+import { GettingStarted } from "@/components/dashboard/getting-started";
 import { KpiCards } from "@/components/dashboard/kpi-cards";
 import { RestockPredictions } from "@/components/dashboard/restock-predictions";
 import { FastMovers, InventoryHealth, RecentActivity, StockOverview } from "@/components/dashboard/overview-panels";
@@ -19,7 +19,7 @@ function greeting(d: Date) {
 }
 
 export default function DashboardPage() {
-  const { settings, store, status, alerts, openProductForm } = useInventory();
+  const { settings, store, status, alerts, products, openProductForm } = useInventory();
   const mounted = useMounted();
   const now = new Date();
   const { user } = useAuth();
@@ -54,6 +54,10 @@ export default function DashboardPage() {
 
       {status === "error" ? (
         <ConnectionError />
+      ) : status === "ready" && products.length === 0 ? (
+        <div className="max-w-3xl">
+          <GettingStarted />
+        </div>
       ) : (
         <div className="space-y-4">
           <KpiCards />

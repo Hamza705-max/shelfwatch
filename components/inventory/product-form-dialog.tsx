@@ -275,7 +275,7 @@ function ProductForm() {
               <Field label="Product name" htmlFor="pf-name" required error={err("name")} className="sm:col-span-2">
                 <Input id="pf-name" value={form.name} onChange={set("name")} placeholder="e.g. White bread 700g" autoFocus {...inv("name")} />
               </Field>
-              <Field label="SKU or barcode" htmlFor="pf-sku" required error={err("sku")} hint="Scan the barcode, type it, or generate a code.">
+              <Field label="Barcode or product code" htmlFor="pf-sku" required error={err("sku")} hint="Scan the barcode, type the numbers, or make up a code for loose items.">
                 <div className="flex gap-2">
                   <Input
                     id="pf-sku"
@@ -352,10 +352,10 @@ function ProductForm() {
                 <Field label={editing ? "Current stock" : "Opening stock"} htmlFor="pf-quantity" required error={err("quantity")}>
                   <Input id="pf-quantity" inputMode="numeric" type="number" min={0} step={1} value={form.quantity} onChange={set("quantity")} className="tabular" {...inv("quantity")} />
                 </Field>
-                <Field label="Minimum stock" htmlFor="pf-minStock" required error={err("minStock")} hint="Alert below this level">
+                <Field label="Minimum stock" htmlFor="pf-minStock" required error={err("minStock")} hint="Warn me when stock falls to this">
                   <Input id="pf-minStock" inputMode="numeric" type="number" min={0} step={1} value={form.minStock} onChange={set("minStock")} className="tabular" {...inv("minStock")} />
                 </Field>
-                <Field label="Lead time (days)" htmlFor="pf-leadTimeDays" required error={err("leadTimeDays")} hint="Order to delivery">
+                <Field label="Delivery time (days)" htmlFor="pf-leadTimeDays" required error={err("leadTimeDays")} hint="Days from ordering to delivery">
                   <Input id="pf-leadTimeDays" inputMode="numeric" type="number" min={0} max={120} step={1} value={form.leadTimeDays} onChange={set("leadTimeDays")} className="tabular" {...inv("leadTimeDays")} />
                 </Field>
                 <Field label="Supplier" htmlFor="pf-supplier" className="sm:col-span-2">
@@ -365,7 +365,7 @@ function ProductForm() {
                   </datalist>
                 </Field>
                 <Field
-                  label="Expected sales / day"
+                  label="Roughly how many sell per day?"
                   htmlFor="pf-expectedDailySales"
                   error={err("expectedDailySales")}
                   hint="Optional. Used as an estimate until sales are recorded."

@@ -219,6 +219,13 @@ export async function updateName(db: D1Database, user: User, body: { name?: unkn
   return { ...user, name };
 }
 
+/** True when `password` is this user's current password. */
+export async function passwordMatches(db: D1Database, userId: string, password: string): Promise<boolean> {
+  const row = await db.prepare(`SELECT password_hash, password_salt FROM users WHERE id = ?`).bind(userId).first();
+  if (!row) return false;
+  return equalHex(await hashPassword(password, String(row.password_salt)), String(row.password_hash));
+}
+
 /** Change password; signs out every other session. */
 export async function changePassword(
   db: D1Database,

@@ -24,6 +24,12 @@ CREATE TABLE IF NOT EXISTS login_attempts (
 );
 CREATE INDEX IF NOT EXISTS login_attempts_email ON login_attempts (email, created_at);
 
+CREATE TABLE IF NOT EXISTS rate_limits (
+  key TEXT NOT NULL,
+  created_at TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS rate_limits_key ON rate_limits (key, created_at);
+
 CREATE TABLE IF NOT EXISTS stores (
   id TEXT PRIMARY KEY,
   owner_id TEXT,
