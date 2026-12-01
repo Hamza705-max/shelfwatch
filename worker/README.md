@@ -95,6 +95,8 @@ missing or expired sessions return `401`.
 | PUT | `/api/stores/:sid/products/:id` | Update product (stock changes logged as adjustments) |
 | POST | `/api/stores/:sid/products/delete` | `{ ids: [] }` bulk delete |
 | POST | `/api/stores/:sid/movements` | `{ productId, type: sale\|restock\|adjustment, quantity, note }` |
+| POST | `/api/stores/:sid/movements/batch` | `{ type, items: [{ productId, quantity }], note }` (type is `sale` or `restock`), all lines or none |
+| POST | `/api/stores/:sid/products/import` | `{ products: [...] }` up to 500, all valid or none added |
 | PUT | `/api/stores/:sid/alerts/:key` | `{ status: resolved\|dismissed, quantityAtAction }` |
 | PUT | `/api/stores/:sid/settings` | Save shop settings |
 | POST | `/api/stores/:sid/demo` | Replace the shop's data with sample data |

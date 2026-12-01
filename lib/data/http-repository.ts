@@ -8,7 +8,7 @@ import type {
   StoreInput,
   StoreSettings,
 } from "@/types";
-import { ValidationError, type ProductChange } from "@/lib/domain";
+import { ValidationError, type BatchChange, type BatchInput, type ProductChange } from "@/lib/domain";
 import type { InventoryRepository } from "./repository";
 
 /** Fired on window when the server says the session is missing or expired. */
@@ -98,6 +98,13 @@ export class HttpRepository implements InventoryRepository {
   async loadDemoData(storeId: string) {
     await this.request("POST", `${this.s(storeId)}/demo`);
   }
+  recordBatch(storeId: string, input: BatchInput) {
+    return this.request<BatchChange>("POST", `${this.s(storeId)}/movements/batch`, input);
+  }
+  importProducts(storeId: string, rows: ProductInput[]) {
+    return this.request<{ imported: number }>("POST", `${this.s(storeId)}/products/import`, { products: rows });
+  }
+
   async uploadImage(storeId: string, photo: Blob) {
     let res: Response;
     try {

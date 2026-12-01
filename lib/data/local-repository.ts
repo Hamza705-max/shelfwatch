@@ -24,6 +24,10 @@ import {
   validateStore,
   uid,
   MAX_INLINE_IMAGE_CHARS,
+  applyBatch,
+  prepareImport,
+  ValidationError,
+  type BatchInput,
 } from "@/lib/domain";
 import { DAY_MS } from "@/lib/forecast";
 import { blobToDataUrl, resizeImage } from "@/lib/image";
@@ -255,6 +259,35 @@ export class LocalRepository implements InventoryRepository {
       db.movements.push(change.movement!);
       db.activities.push(change.activity);
       return change;
+    });
+  }
+
+  async recordBatch(storeId: string, input: BatchInput) {
+    await tick();
+    return this.mutate((db) => {
+      this.requireStore(db, storeId);
+      const change = applyBatch(storeId, db.products.filter((p) => p.storeId === storeId), input);
+      const next = new Map(change.products.map((p) => [p.id, p]));
+      db.products = db.products.map((p) => next.get(p.id) ?? p);
+      db.movements.push(...change.movements);
+      db.activities.push(change.activity);
+      return change;
+    });
+  }
+
+  async importProducts(storeId: string, rows: ProductInput[]) {
+    await tick();
+    return this.mutate((db) => {
+      this.requireStore(db, storeId);
+      const existing = db.products.filter((p) => p.storeId === storeId);
+      const { changes, errors } = prepareImport(storeId, rows, existing);
+      if (errors.length) throw new ValidationError({ rows: `Row ${errors[0].row}: ${Object.values(errors[0].fields)[0]}` });
+      for (const c of changes) {
+        db.products.push(c.product);
+        if (c.movement) db.movements.push(c.movement);
+      }
+      db.activities.push(makeActivity(storeId, "product_added", null, `Imported ${changes.length} products`));
+      return { imported: changes.length };
     });
   }
 

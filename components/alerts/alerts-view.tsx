@@ -2,7 +2,8 @@
 
 import { ConnectionError } from "@/components/inventory/connection-error";
 import { useMemo, useState } from "react";
-import { BellOff, CheckCircle2, Clock, Eye, MoreHorizontal, PackagePlus, X } from "lucide-react";
+import { BellOff, CheckCircle2, Clock, Eye, MoreHorizontal, PackagePlus, Truck, X } from "lucide-react";
+import { OrderListDialog } from "@/components/orders/order-list-dialog";
 import { useInventory } from "@/context/inventory-context";
 import { PageHeader } from "@/components/layout/page-header";
 import { Button } from "@/components/ui/button";
@@ -33,6 +34,7 @@ export function AlertsView() {
   const [type, setType] = useState<AlertType | "all">("all");
   const [severity, setSeverity] = useState<AlertSeverity | "all">("all");
   const [showHandled, setShowHandled] = useState(false);
+  const [ordersOpen, setOrdersOpen] = useState(false);
   const [busy, setBusy] = useState<string | null>(null);
 
   const openKeys = useMemo(() => new Set(alerts.map((a) => a.key)), [alerts]);
@@ -72,13 +74,19 @@ export function AlertsView() {
         title="Alerts"
         description="Stock problems ranked by how soon they'll cost you sales."
         actions={
-          <label className="flex cursor-pointer items-center gap-2 text-[13px] text-muted-foreground">
-            <Switch checked={showHandled} onCheckedChange={setShowHandled} aria-label="Show resolved and dismissed alerts" />
-            Show resolved & dismissed
-            {handled.length > 0 && <span className="tabular text-xs text-subtle-foreground">({handled.length})</span>}
-          </label>
+          <>
+            <label className="flex cursor-pointer items-center gap-2 text-[13px] text-muted-foreground">
+              <Switch checked={showHandled} onCheckedChange={setShowHandled} aria-label="Show resolved and dismissed alerts" />
+              Show resolved & dismissed
+              {handled.length > 0 && <span className="tabular text-xs text-subtle-foreground">({handled.length})</span>}
+            </label>
+            <Button size="sm" onClick={() => setOrdersOpen(true)}>
+              <Truck /> Order list
+            </Button>
+          </>
         }
       />
+      <OrderListDialog open={ordersOpen} onOpenChange={setOrdersOpen} />
 
       {status === "error" ? (
         <ConnectionError />

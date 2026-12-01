@@ -2,7 +2,7 @@
 
 import Link from "next/link";
 import { usePathname } from "next/navigation";
-import { Cloud, HardDrive } from "lucide-react";
+import { Cloud, HardDrive, ShoppingCart } from "lucide-react";
 import { useInventory } from "@/context/inventory-context";
 import { cn } from "@/lib/utils";
 import { Logo } from "./logo";
@@ -17,6 +17,19 @@ export function Sidebar() {
     <aside className="sticky top-0 hidden h-dvh w-60 shrink-0 flex-col border-r bg-card lg:flex">
       <div className="flex h-14 items-center px-4">
         <Logo />
+      </div>
+
+      <div className="px-2.5 pb-1 pt-1">
+        <Link
+          href="/sell"
+          aria-current={pathname === "/sell" ? "page" : undefined}
+          className={cn(
+            "flex h-9 items-center justify-center gap-2 rounded-md bg-primary text-[13.5px] font-medium text-primary-foreground shadow-card transition-colors hover:bg-primary-hover",
+            pathname === "/sell" && "ring-2 ring-primary/30 ring-offset-1 ring-offset-card"
+          )}
+        >
+          <ShoppingCart className="size-4" /> Sell
+        </Link>
       </div>
 
       <nav className="flex-1 space-y-0.5 px-2.5 py-2" aria-label="Main">

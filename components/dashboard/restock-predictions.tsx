@@ -2,7 +2,8 @@
 
 import { useMemo, useState } from "react";
 import Link from "next/link";
-import { ArrowRight, CheckCircle2 } from "lucide-react";
+import { ArrowRight, CheckCircle2, Truck } from "lucide-react";
+import { OrderListDialog } from "@/components/orders/order-list-dialog";
 import { useInventory } from "@/context/inventory-context";
 import { Card, CardHeader } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
@@ -16,6 +17,7 @@ type Filter = "all" | Exclude<Urgency, "healthy">;
 export function RestockPredictions() {
   const { products, forecasts, status, openStockAction, viewProduct } = useInventory();
   const [filter, setFilter] = useState<Filter>("all");
+  const [ordersOpen, setOrdersOpen] = useState(false);
 
   const rows = useMemo(() => {
     return products
@@ -41,20 +43,28 @@ export function RestockPredictions() {
         title="Restocking predictions"
         description="Products forecast to run out within 10 days, based on recent sales."
         action={
-          <Segmented
-            size="sm"
-            label="Filter by urgency"
-            value={filter}
-            onChange={setFilter}
-            options={[
-              { value: "all", label: "All", count: rows.length },
-              { value: "critical", label: "Critical", count: counts.critical },
-              { value: "high", label: "High", count: counts.high },
-              { value: "medium", label: "Medium", count: counts.medium },
-            ]}
-          />
+          <>
+            <Segmented
+              size="sm"
+              label="Filter by urgency"
+              value={filter}
+              onChange={setFilter}
+              options={[
+                { value: "all", label: "All", count: rows.length },
+                { value: "critical", label: "Critical", count: counts.critical },
+                { value: "high", label: "High", count: counts.high },
+                { value: "medium", label: "Medium", count: counts.medium },
+              ]}
+            />
+            {rows.length > 0 && (
+              <Button size="sm" onClick={() => setOrdersOpen(true)}>
+                <Truck /> Order list
+              </Button>
+            )}
+          </>
         }
       />
+      <OrderListDialog open={ordersOpen} onOpenChange={setOrdersOpen} />
 
       {status === "loading" ? (
         <div className="space-y-2 px-5 pb-5">

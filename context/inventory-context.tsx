@@ -11,7 +11,7 @@ import {
 } from "react";
 import { toast } from "sonner";
 import { getRepository } from "@/lib/data";
-import { ValidationError, type ProductChange } from "@/lib/domain";
+import { ValidationError, type BatchChange, type BatchInput, type ProductChange } from "@/lib/domain";
 import { forecastAll, type ProductForecast } from "@/lib/forecast";
 import {
   buildAlerts,
@@ -70,6 +70,10 @@ interface InventoryContextValue {
   updateProduct: (id: string, input: ProductInput) => Promise<Product>;
   deleteProducts: (ids: string[]) => Promise<void>;
   recordMovement: (input: MovementInput) => Promise<void>;
+  /** Till basket or supplier delivery: all lines or none. Shows its own toast. */
+  recordBatch: (input: BatchInput) => Promise<BatchChange>;
+  /** Add many products at once (CSV import). */
+  importProducts: (rows: ProductInput[]) => Promise<number>;
   resolveAlert: (alert: InventoryAlert) => Promise<void>;
   dismissAlert: (alert: InventoryAlert) => Promise<void>;
   saveSettings: (partial: Partial<StoreSettings>, quiet?: boolean) => Promise<void>;
@@ -299,6 +303,35 @@ export function InventoryProvider({ children }: { children: React.ReactNode }) {
     [repo, run, requireStore, applyChange]
   );
 
+  const recordBatch = useCallback(
+    (input: BatchInput) =>
+      run(async () => {
+        const change = await repo.recordBatch(requireStore(), input);
+        setSnapshot((s) => {
+          if (!s) return s;
+          const next = new Map(change.products.map((p) => [p.id, p]));
+          return {
+            ...s,
+            products: s.products.map((p) => next.get(p.id) ?? p),
+            movements: [...s.movements, ...change.movements],
+            activities: [change.activity, ...s.activities],
+          };
+        });
+        return change;
+      }),
+    [repo, run, requireStore]
+  );
+
+  const importProducts = useCallback(
+    (rows: ProductInput[]) =>
+      run(async () => {
+        const { imported } = await repo.importProducts(requireStore(), rows);
+        setSnapshot(await repo.loadSnapshot(requireStore()));
+        return imported;
+      }),
+    [repo, run, requireStore]
+  );
+
   const setAlert = useCallback(
     async (alert: InventoryAlert, statusValue: "resolved" | "dismissed") => {
       await run(async () => {
@@ -431,6 +464,8 @@ export function InventoryProvider({ children }: { children: React.ReactNode }) {
     updateProduct,
     deleteProducts,
     recordMovement,
+    recordBatch,
+    importProducts,
     resolveAlert,
     dismissAlert,
     saveSettings,
