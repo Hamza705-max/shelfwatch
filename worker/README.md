@@ -34,6 +34,15 @@ worker/
 - Changing a password signs out the account's other devices.
 - Not yet available: password reset by email (no email service is set up).
 
+## Product photos
+
+- Stored in D1 (`images` table) per shop; served only to the shop's owner.
+- The app shrinks photos to at most 1000 px before upload; the API accepts
+  JPEG, PNG or WebP up to 1 MB and checks the file really is that format.
+- Photos found by barcode lookup are copied from Open Food Facts by the API
+  (that host only; redirects not followed), so browsers never load third-party images.
+- Replacing or removing a photo, deleting a product, or clearing a shop deletes its stored photos.
+
 ## Develop locally
 
 Requires Node.js 22.23+, 24.22+ or 26.12+.
@@ -79,3 +88,6 @@ missing or expired sessions return `401`.
 | PUT | `/api/stores/:sid/settings` | Save shop settings |
 | POST | `/api/stores/:sid/demo` | Replace the shop's data with sample data |
 | POST | `/api/stores/:sid/clear` | Delete all products and history in the shop |
+| POST | `/api/stores/:sid/images` | Raw JPEG/PNG/WebP body (max 1 MB) → `{ url }` |
+| POST | `/api/stores/:sid/images/import` | `{ url }` copy an Open Food Facts photo into the shop |
+| GET | `/api/images/:id` | Product photo (owner only) |

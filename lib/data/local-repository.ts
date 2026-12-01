@@ -23,8 +23,10 @@ import {
   updateProduct,
   validateStore,
   uid,
+  MAX_INLINE_IMAGE_CHARS,
 } from "@/lib/domain";
 import { DAY_MS } from "@/lib/forecast";
+import { blobToDataUrl, resizeImage } from "@/lib/image";
 import { generateDemoData } from "@/lib/seed";
 import type { InventoryRepository } from "./repository";
 
@@ -292,6 +294,19 @@ export class LocalRepository implements InventoryRepository {
       db.movements.push(...demo.movements);
       db.activities.push(...demo.activities);
     });
+  }
+
+  /** Browser-only mode keeps a small inline copy of the photo on the product. */
+  async uploadImage(_storeId: string, photo: Blob) {
+    const small = await resizeImage(photo, 480, 0.72);
+    const url = await blobToDataUrl(small);
+    if (url.length > MAX_INLINE_IMAGE_CHARS) throw new Error("Photo is too large to keep on this device");
+    return url;
+  }
+
+  /** Browser-only mode links to the photo directly. */
+  async importImage(_storeId: string, url: string) {
+    return url;
   }
 
   async clearInventory(storeId: string) {

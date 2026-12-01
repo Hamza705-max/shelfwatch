@@ -86,6 +86,15 @@ CREATE TABLE IF NOT EXISTS activities (
 );
 CREATE INDEX IF NOT EXISTS activities_store_time ON activities (store_id, created_at);
 
+CREATE TABLE IF NOT EXISTS images (
+  id TEXT PRIMARY KEY,
+  store_id TEXT NOT NULL,
+  content_type TEXT NOT NULL,
+  data BLOB NOT NULL,
+  created_at TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS images_store ON images (store_id);
+
 CREATE TABLE IF NOT EXISTS alert_states (
   store_id TEXT NOT NULL,
   key TEXT NOT NULL,

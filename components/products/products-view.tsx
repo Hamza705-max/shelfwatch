@@ -14,6 +14,7 @@ import {
   MoreHorizontal,
   PackagePlus,
   PackageSearch,
+  ScanLine,
   Pencil,
   Plus,
   Search,
@@ -22,6 +23,7 @@ import {
   X,
 } from "lucide-react";
 import { useInventory } from "@/context/inventory-context";
+import { BarcodeScannerDialog } from "@/components/inventory/barcode-scanner";
 import { PageHeader } from "@/components/layout/page-header";
 import { Button } from "@/components/ui/button";
 import { Card } from "@/components/ui/card";
@@ -94,6 +96,7 @@ export function ProductsView() {
   const [pageState, setPage] = useState(0);
   const [selected, setSelected] = useState<Set<string>>(new Set());
   const [confirmIds, setConfirmIds] = useState<string[] | null>(null);
+  const [scanOpen, setScanOpen] = useState(false);
 
   // Keep the search box in sync when the URL changes (e.g. from global search).
   const qParam = params.get("q") ?? "";
@@ -185,11 +188,26 @@ export function ProductsView() {
             <Button variant="outline" onClick={() => exportCsv()} disabled={products.length === 0}>
               <Download /> Export
             </Button>
+            <Button variant="outline" onClick={() => setScanOpen(true)}>
+              <ScanLine /> Scan
+            </Button>
             <Button onClick={() => openProductForm()}>
               <Plus /> Add product
             </Button>
           </>
         }
+      />
+      <BarcodeScannerDialog
+        open={scanOpen}
+        onOpenChange={setScanOpen}
+        title="Scan a product"
+        description="Scan a barcode to open that product, or to add it if it's new."
+        onDetected={(raw) => {
+          const code = raw.trim().toUpperCase();
+          const existing = products.find((p) => p.sku.toUpperCase() === code);
+          if (existing) viewProduct(existing.id);
+          else openProductForm(undefined, { sku: code });
+        }}
       />
 
       {status === "error" ? (
