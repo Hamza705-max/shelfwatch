@@ -98,6 +98,31 @@ export class HttpRepository implements InventoryRepository {
   async loadDemoData(storeId: string) {
     await this.request("POST", `${this.s(storeId)}/demo`);
   }
+  async uploadImage(storeId: string, photo: Blob) {
+    let res: Response;
+    try {
+      res = await fetch(`${this.baseUrl}${this.s(storeId)}/images`, {
+        method: "POST",
+        credentials: "same-origin",
+        headers: { "content-type": photo.type || "image/jpeg" },
+        body: photo,
+      });
+    } catch {
+      throw new ApiError("Couldn't upload the photo. Check your connection and try again.", 0);
+    }
+    const data = (await res.json().catch(() => ({}))) as { url?: string; error?: string; fields?: Record<string, string> };
+    if (!res.ok || !data.url) {
+      if (res.status === 401) window.dispatchEvent(new Event(UNAUTHORIZED_EVENT));
+      throw new ApiError(data.fields?.imageUrl ?? data.error ?? "Couldn't upload the photo", res.status);
+    }
+    return data.url;
+  }
+
+  async importImage(storeId: string, url: string) {
+    const { url: stored } = await this.request<{ url: string }>("POST", `${this.s(storeId)}/images/import`, { url });
+    return stored;
+  }
+
   async clearInventory(storeId: string) {
     await this.request("POST", `${this.s(storeId)}/clear`);
   }

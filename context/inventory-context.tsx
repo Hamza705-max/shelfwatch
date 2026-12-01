@@ -20,6 +20,7 @@ import {
 } from "@/lib/alerts";
 import { inventoryValue } from "@/lib/analytics";
 import { exportProductsCsv } from "@/lib/export";
+import { resizeImage } from "@/lib/image";
 import type {
   MovementInput,
   Product,
@@ -75,9 +76,13 @@ interface InventoryContextValue {
   loadDemoData: () => Promise<void>;
   clearInventory: () => Promise<void>;
   exportCsv: (ids?: string[]) => void;
+  /** Resize and save a product photo; returns the URL to put on the product. */
+  uploadImage: (photo: Blob) => Promise<string>;
+  /** Copy a product-database photo into the shop's storage. */
+  importImage: (url: string) => Promise<string>;
   // Global dialogs, so any page can open them.
-  productForm: { mode: "create" } | { mode: "edit"; productId: string } | null;
-  openProductForm: (productId?: string) => void;
+  productForm: { mode: "create"; prefill?: Partial<ProductInput> } | { mode: "edit"; productId: string } | null;
+  openProductForm: (productId?: string, prefill?: Partial<ProductInput>) => void;
   closeProductForm: () => void;
   stockAction: { productId: string; type: StockActionType; quantity?: number } | null;
   openStockAction: (productId: string, type: StockActionType, quantity?: number) => void;
@@ -432,9 +437,18 @@ export function InventoryProvider({ children }: { children: React.ReactNode }) {
     loadDemoData,
     clearInventory,
     exportCsv,
+    uploadImage: async (photo) => {
+      if (!storeIdRef.current) throw new Error("No store selected");
+      // Photos are resized on the device first; repositories may shrink further.
+      return repo.uploadImage(storeIdRef.current, await resizeImage(photo));
+    },
+    importImage: async (url) => {
+      if (!storeIdRef.current) throw new Error("No store selected");
+      return repo.importImage(storeIdRef.current, url);
+    },
     productForm,
-    openProductForm: (productId) =>
-      setProductForm(productId ? { mode: "edit", productId } : { mode: "create" }),
+    openProductForm: (productId, prefill) =>
+      setProductForm(productId ? { mode: "edit", productId } : { mode: "create", prefill }),
     closeProductForm: () => setProductForm(null),
     stockAction,
     openStockAction: (productId, type, quantity) => setStockAction({ productId, type, quantity }),

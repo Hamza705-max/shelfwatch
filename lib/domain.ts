@@ -19,6 +19,25 @@ import { CATEGORIES, CURRENCIES } from "@/types";
 
 export const uid = () => crypto.randomUUID();
 
+/** Max size of an inline (browser-only mode) photo, as a data URL. */
+export const MAX_INLINE_IMAGE_CHARS = 400_000;
+
+/**
+ * Product photos may be: an https:// link, a photo stored by the ShelfWatch
+ * API (/api/images/<id>), or, in browser-only mode, a small inline image.
+ */
+export function isAllowedImageUrl(url: string): boolean {
+  if (/^https:\/\/\S+$/.test(url)) return url.length <= 2000;
+  if (/^\/api\/images\/[0-9a-f-]{36}$/.test(url)) return true;
+  return /^data:image\/(jpeg|png|webp);base64,[A-Za-z0-9+/=]+$/.test(url) && url.length <= MAX_INLINE_IMAGE_CHARS;
+}
+
+/** The stored-photo id inside an /api/images/<id> URL, if any. */
+export function storedImageId(url: string): string | null {
+  const m = /^\/api\/images\/([0-9a-f-]{36})$/.exec(url);
+  return m ? m[1] : null;
+}
+
 export class ValidationError extends Error {
   constructor(public fields: Record<string, string>) {
     super(Object.values(fields)[0] ?? "Invalid input");
@@ -125,8 +144,8 @@ export function validateProduct(
   if (!(expectedDailySales >= 0))
     errors.expectedDailySales = "Enter 0 or more";
   const imageUrl = String(input.imageUrl ?? "").trim();
-  if (imageUrl && !/^https:\/\//.test(imageUrl))
-    errors.imageUrl = "Image links must start with https://";
+  if (imageUrl && !isAllowedImageUrl(imageUrl))
+    errors.imageUrl = "Use a photo from your device or an https:// link";
 
   if (Object.keys(errors).length) throw new ValidationError(errors);
 

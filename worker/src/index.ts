@@ -14,6 +14,7 @@
  *   POST /api/stores/:sid/products/delete  POST /api/stores/:sid/movements
  *   PUT  /api/stores/:sid/alerts/:key      PUT  /api/stores/:sid/settings
  *   POST /api/stores/:sid/demo             POST /api/stores/:sid/clear
+ *   POST /api/stores/:sid/images (raw photo)   GET /api/images/:id
  */
 
 import {
@@ -23,11 +24,14 @@ import {
   defaultSettings,
   makeActivity,
   makeStore,
+  storedImageId,
+  uid,
   updateProduct,
   validateStore,
   type ProductChange,
 } from "../../lib/domain";
 import { generateDemoData } from "../../lib/seed";
+import { IMPORTABLE_IMAGE_HOSTS } from "../../lib/barcode-lookup";
 import type {
   Activity,
   AlertState,
@@ -77,6 +81,17 @@ export interface Env {
 const HISTORY_DAYS = 180;
 const ACTIVITY_LIMIT = 200;
 const MAX_BODY_BYTES = 64 * 1024;
+const MAX_IMAGE_BYTES = 1024 * 1024;
+const IMAGE_TYPES = ["image/jpeg", "image/png", "image/webp"];
+
+/** Check the file's magic bytes match its declared type. */
+function looksLikeImage(b: Uint8Array, type: string): boolean {
+  if (type === "image/jpeg") return b[0] === 0xff && b[1] === 0xd8 && b[2] === 0xff;
+  if (type === "image/png") return b[0] === 0x89 && b[1] === 0x50 && b[2] === 0x4e && b[3] === 0x47;
+  if (type === "image/webp")
+    return b[0] === 0x52 && b[1] === 0x49 && b[2] === 0x46 && b[3] === 0x46 && b[8] === 0x57 && b[9] === 0x45 && b[10] === 0x42 && b[11] === 0x50;
+  return false;
+}
 
 class HttpError extends Error {
   constructor(public status: number, message: string) {
@@ -264,7 +279,7 @@ function settingsStatement(db: D1Database, settings: StoreSettings) {
 }
 
 function wipeStatements(db: D1Database, storeId: string) {
-  return ["movements", "activities", "alert_states", "products"].map((t) =>
+  return ["movements", "activities", "alert_states", "images", "products"].map((t) =>
     db.prepare(`DELETE FROM ${t} WHERE store_id = ?`).bind(storeId)
   );
 }
@@ -372,6 +387,29 @@ async function route(req: Request, env: Env): Promise<unknown> {
     throw new HttpError(404, "Not found");
   }
 
+  /* ------------------------- Product photos ------------------------- */
+  // GET /api/images/:id: only the owner of the photo's shop can see it.
+  if (parts[1] === "images" && parts[2] && parts.length === 3 && method === "GET") {
+    const viewer = await requireUser(db, req);
+    const row = await db
+      .prepare(
+        `SELECT i.content_type, i.data FROM images i JOIN stores s ON s.id = i.store_id WHERE i.id = ? AND s.owner_id = ?`
+      )
+      .bind(parts[2], viewer.id)
+      .first<Row>();
+    if (!row) throw new HttpError(404, "Photo not found");
+    const data = row.data;
+    const bytes = data instanceof ArrayBuffer ? new Uint8Array(data) : new Uint8Array(data as number[]);
+    return new Response(bytes, {
+      headers: {
+        "content-type": s(row.content_type),
+        // Photo ids never change content, so the browser can keep them.
+        "cache-control": "private, max-age=31536000, immutable",
+        "x-content-type-options": "nosniff",
+      },
+    });
+  }
+
   if (parts[1] !== "stores") throw new HttpError(404, "Not found");
   const user = await requireUser(db, req);
 
@@ -448,6 +486,12 @@ async function route(req: Request, env: Env): Promise<unknown> {
         .all<Row>();
       const one = names.results.length === 1 ? names.results[0] : null;
       await db.batch([
+        // Photos stored for these products go too (before the products themselves).
+        db
+          .prepare(
+            `DELETE FROM images WHERE store_id = ? AND ('/api/images/' || id) IN (SELECT image_url FROM products WHERE store_id = ? AND id IN (SELECT value FROM json_each(?)))`
+          )
+          .bind(storeId, storeId, json),
         db.prepare(`DELETE FROM movements WHERE store_id = ? AND product_id IN (SELECT value FROM json_each(?))`).bind(storeId, json),
         db.prepare(`DELETE FROM alert_states WHERE store_id = ? AND substr(key, 1, instr(key, ':') - 1) IN (SELECT value FROM json_each(?))`).bind(storeId, json),
         db.prepare(`DELETE FROM products WHERE store_id = ? AND id IN (SELECT value FROM json_each(?))`).bind(storeId, json),
@@ -466,7 +510,13 @@ async function route(req: Request, env: Env): Promise<unknown> {
     if (id && method === "PUT") {
       const current = await getProduct(db, storeId, id);
       const change = updateProduct(current, await readJson<ProductInput>(req), await listProducts(db, storeId));
-      return commitChange(db, change, "update");
+      const saved = await commitChange(db, change, "update");
+      // A replaced or removed stored photo is no longer used anywhere.
+      const oldImage = storedImageId(current.imageUrl);
+      if (oldImage && current.imageUrl !== saved.product.imageUrl) {
+        await db.prepare(`DELETE FROM images WHERE id = ? AND store_id = ?`).bind(oldImage, storeId).run();
+      }
+      return saved;
     }
   }
 
@@ -507,6 +557,61 @@ async function route(req: Request, env: Env): Promise<unknown> {
     const settings = next as unknown as StoreSettings;
     await settingsStatement(db, settings).run();
     return settings;
+  }
+
+  // POST /api/stores/:sid/images/import { url }: copy a product-database photo
+  // (Open Food Facts only) into the shop's storage, so customers' browsers never
+  // load images from a third party.
+  if (sub === "images" && parts[4] === "import" && method === "POST") {
+    const { url } = await readJson<{ url?: unknown }>(req);
+    let target: URL;
+    try {
+      target = new URL(String(url ?? ""));
+    } catch {
+      throw new ValidationError({ imageUrl: "Not a valid photo link" });
+    }
+    if (target.protocol !== "https:" || !IMPORTABLE_IMAGE_HOSTS.includes(target.hostname)) {
+      throw new ValidationError({ imageUrl: "Photos can only be copied from Open Food Facts" });
+    }
+    // Redirects are not followed, so the request can't be bounced to another host.
+    const res = await fetch(target.toString(), { redirect: "manual", headers: { "user-agent": "ShelfWatch/1.0" } }).catch((e) => {
+      console.error("photo import failed", String(e));
+      return null;
+    });
+    if (!res || res.status !== 200) throw new ValidationError({ imageUrl: "Couldn't fetch that photo" });
+    const type = (res.headers.get("content-type") ?? "").split(";")[0].trim().toLowerCase();
+    if (!IMAGE_TYPES.includes(type)) throw new ValidationError({ imageUrl: "That link isn't a JPEG, PNG or WebP photo" });
+    if (Number(res.headers.get("content-length") ?? 0) > MAX_IMAGE_BYTES) {
+      throw new ValidationError({ imageUrl: "Photo is too large (max 1 MB)" });
+    }
+    const bytes = new Uint8Array(await res.arrayBuffer());
+    if (bytes.byteLength === 0 || bytes.byteLength > MAX_IMAGE_BYTES || !looksLikeImage(bytes, type)) {
+      throw new ValidationError({ imageUrl: "That link isn't a usable photo" });
+    }
+    const id = uid();
+    await db
+      .prepare(`INSERT INTO images (id, store_id, content_type, data, created_at) VALUES (?, ?, ?, ?, ?)`)
+      .bind(id, storeId, type, bytes, new Date().toISOString())
+      .run();
+    return { url: `/api/images/${id}` };
+  }
+
+  // POST /api/stores/:sid/images: raw JPEG/PNG/WebP body (the app resizes photos first).
+  if (sub === "images" && !parts[4] && method === "POST") {
+    const type = (req.headers.get("content-type") ?? "").split(";")[0].trim().toLowerCase();
+    if (!IMAGE_TYPES.includes(type)) throw new ValidationError({ imageUrl: "Use a JPEG, PNG or WebP photo" });
+    const declared = Number(req.headers.get("content-length") ?? 0);
+    if (declared > MAX_IMAGE_BYTES) throw new ValidationError({ imageUrl: "Photo is too large (max 1 MB)" });
+    const bytes = new Uint8Array(await req.arrayBuffer());
+    if (bytes.byteLength === 0) throw new ValidationError({ imageUrl: "The photo is empty" });
+    if (bytes.byteLength > MAX_IMAGE_BYTES) throw new ValidationError({ imageUrl: "Photo is too large (max 1 MB)" });
+    if (!looksLikeImage(bytes, type)) throw new ValidationError({ imageUrl: "That file isn't a valid photo" });
+    const id = uid();
+    await db
+      .prepare(`INSERT INTO images (id, store_id, content_type, data, created_at) VALUES (?, ?, ?, ?, ?)`)
+      .bind(id, storeId, type, bytes, new Date().toISOString())
+      .run();
+    return { url: `/api/images/${id}` };
   }
 
   if (sub === "demo" && method === "POST") {
@@ -553,6 +658,7 @@ const worker = {
     }
     try {
       const result = await route(req, env);
+      if (result instanceof Response) return result;
       if (result instanceof WithCookie) return json(result.body, 200, { "set-cookie": result.cookie });
       return json(result, 200);
     } catch (e) {

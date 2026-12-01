@@ -11,7 +11,7 @@ restocking forecasts based on your real sales history.
 | Page | What it does |
 | --- | --- |
 | **Dashboard** | Key numbers, restocking predictions with urgency, stock overview, inventory health score, fast movers, recent activity |
-| **Products** | Search, category/status filters, sortable table, bulk export/delete, add/edit with validation, detail panel with forecast and stock history |
+| **Products** | Search, category/status filters, sortable table, bulk export/delete, add/edit with validation, product photos (camera or upload), barcode scanning (find or add a product; names and photos looked up in Open Food Facts), detail panel with forecast and stock history |
 | **Alerts** | Out of stock, critical, predicted stockouts, low stock, overstock and unusual sales, ranked by urgency, with restock / resolve / dismiss |
 | **Analytics** | Sales (revenue, units, profit, trends vs previous period), inventory (value, turnover, dead stock, categories), forecast (stockouts in 7/14/30 days, purchase plan and spend) |
 | **Settings** | Store profile, forecasting rules, notification preferences, account, data and sync |

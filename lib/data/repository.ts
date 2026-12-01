@@ -38,6 +38,10 @@ export interface InventoryRepository {
   saveSettings(storeId: string, settings: StoreSettings): Promise<StoreSettings>;
   loadDemoData(storeId: string): Promise<void>;
   clearInventory(storeId: string): Promise<void>;
+  /** Save a (already resized) product photo; returns the URL to store on the product. */
+  uploadImage(storeId: string, photo: Blob): Promise<string>;
+  /** Copy a product-database photo into the shop's storage; returns the URL to use. */
+  importImage(storeId: string, url: string): Promise<string>;
 }
 
 export type { Product };
