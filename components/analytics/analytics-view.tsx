@@ -14,7 +14,8 @@ import {
   XAxis,
   YAxis,
 } from "recharts";
-import { Archive, LineChart as LineChartIcon, TrendingDown, TrendingUp } from "lucide-react";
+import { Archive, LineChart as LineChartIcon, TrendingDown, TrendingUp, Truck } from "lucide-react";
+import { OrderListDialog } from "@/components/orders/order-list-dialog";
 import { useInventory } from "@/context/inventory-context";
 import { PageHeader } from "@/components/layout/page-header";
 import { Card, CardBody, CardHeader } from "@/components/ui/card";
@@ -396,6 +397,7 @@ function ForecastTab() {
   const { openStockAction, viewProduct, now, settings } = useInventory();
   const money = useMoney();
   const [horizon, setHorizon] = useState<"7" | "14" | "30">("14");
+  const [ordersOpen, setOrdersOpen] = useState(false);
 
   const all = useMemo(() => [...forecasts.values()], [forecasts]);
   const byId = useMemo(() => new Map(products.map((p) => [p.id, p])), [products]);
@@ -465,9 +467,15 @@ function ForecastTab() {
           title="Recommended purchases"
           description={`What to order to cover forecast demand for the next ${horizon} days plus safety stock.`}
           action={
-            <Segmented size="sm" label="Forecast horizon" value={horizon} onChange={setHorizon} options={[{ value: "7", label: "7 days" }, { value: "14", label: "14 days" }, { value: "30", label: "30 days" }]} />
+            <>
+              <Segmented size="sm" label="Forecast horizon" value={horizon} onChange={setHorizon} options={[{ value: "7", label: "7 days" }, { value: "14", label: "14 days" }, { value: "30", label: "30 days" }]} />
+              <Button size="sm" onClick={() => setOrdersOpen(true)} disabled={plan.length === 0}>
+                <Truck /> Order list
+              </Button>
+            </>
           }
         />
+        <OrderListDialog open={ordersOpen} onOpenChange={setOrdersOpen} />
         <div className="grid grid-cols-2 gap-px border-y bg-border sm:grid-cols-3">
           <div className="bg-card px-5 py-3">
             <p className="text-xs text-muted-foreground">Estimated spend</p>

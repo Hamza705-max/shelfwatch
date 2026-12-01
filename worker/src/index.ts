@@ -15,11 +15,15 @@
  *   PUT  /api/stores/:sid/alerts/:key      PUT  /api/stores/:sid/settings
  *   POST /api/stores/:sid/demo             POST /api/stores/:sid/clear
  *   POST /api/stores/:sid/images (raw photo)   GET /api/images/:id
+ *   POST /api/stores/:sid/movements/batch      POST /api/stores/:sid/products/import
  */
 
 import {
   ValidationError,
   applyMovement,
+  applyBatch,
+  prepareImport,
+  type BatchInput,
   createProduct,
   defaultSettings,
   makeActivity,
@@ -82,6 +86,8 @@ export interface Env {
 const HISTORY_DAYS = 180;
 const ACTIVITY_LIMIT = 200;
 const MAX_BODY_BYTES = 64 * 1024;
+// 500 products × ~1 KB each.
+const MAX_IMPORT_BODY_BYTES = 600 * 1024;
 const MAX_IMAGE_BYTES = 1024 * 1024;
 // Fair-use limits: generous for a real shop, but stop one account filling the database.
 const MAX_STORES_PER_USER = 10;
@@ -404,10 +410,14 @@ async function commitChange(
 
 /* -------------------------------- Routing -------------------------------- */
 async function readJson<T>(req: Request): Promise<T> {
+  return readJsonLimit<T>(req, MAX_BODY_BYTES);
+}
+
+async function readJsonLimit<T>(req: Request, maxBytes: number): Promise<T> {
   const len = Number(req.headers.get("content-length") ?? 0);
-  if (len > MAX_BODY_BYTES) throw new HttpError(413, "Request too large");
+  if (len > maxBytes) throw new HttpError(413, "Request too large");
   const text = await req.text();
-  if (text.length > MAX_BODY_BYTES) throw new HttpError(413, "Request too large");
+  if (text.length > maxBytes) throw new HttpError(413, "Request too large");
   try {
     return (text ? JSON.parse(text) : {}) as T;
   } catch {
@@ -554,6 +564,32 @@ async function route(req: Request, env: Env): Promise<unknown> {
       const change = createProduct(storeId, await readJson<ProductInput>(req), await listProducts(db, storeId));
       return commitChange(db, change, "insert");
     }
+    // POST /api/stores/:sid/products/import { products: [...] }: all rows valid, or nothing is added.
+    if (id === "import" && method === "POST") {
+      const { products: rows } = await readJsonLimit<{ products?: unknown }>(req, MAX_IMPORT_BODY_BYTES);
+      if (!Array.isArray(rows) || rows.length === 0) throw new ValidationError({ rows: "The file has no products" });
+      const existing = await listProducts(db, storeId);
+      if (existing.length + rows.length > MAX_PRODUCTS_PER_STORE) {
+        throw new HttpError(409, `A shop can have up to ${MAX_PRODUCTS_PER_STORE.toLocaleString("en")} products.`);
+      }
+      const { changes, errors } = prepareImport(storeId, rows as ProductInput[], existing);
+      if (errors.length) {
+        throw new ValidationError({ rows: `Row ${errors[0].row}: ${Object.values(errors[0].fields)[0]}` });
+      }
+      const movements = changes.flatMap((c) => (c.movement ? [c.movement] : []));
+      const stmts = [bulkInsert(db, "products", changes.map((c) => productRow(c.product)))];
+      if (movements.length) stmts.push(bulkInsert(db, "movements", movements.map(movementRow)));
+      stmts.push(insertActivity(db, makeActivity(storeId, "product_added", null, `Imported ${changes.length} products`)));
+      try {
+        await db.batch(stmts);
+      } catch (e) {
+        if (String((e as Error).message).includes("UNIQUE constraint")) {
+          throw new ValidationError({ rows: "A barcode in the file is already used by another product" });
+        }
+        throw e;
+      }
+      return { imported: changes.length };
+    }
     if (id === "delete" && method === "POST") {
       const { ids } = await readJson<{ ids?: unknown }>(req);
       if (!Array.isArray(ids) || ids.length === 0 || ids.length > 500 || !ids.every((x) => typeof x === "string")) {
@@ -600,7 +636,37 @@ async function route(req: Request, env: Env): Promise<unknown> {
     }
   }
 
-  if (sub === "movements" && method === "POST") {
+  // POST /api/stores/:sid/movements/batch: a till basket or a supplier delivery.
+  // Stock changes run in one D1 batch (a transaction): if any line would take
+  // stock below zero, the CHECK constraint rolls the whole basket back.
+  if (sub === "movements" && parts[4] === "batch" && method === "POST") {
+    const input = await readJson<BatchInput>(req);
+    const change = applyBatch(storeId, await listProducts(db, storeId), input);
+    const stmts: D1PreparedStatement[] = [];
+    for (const m of change.movements) {
+      stmts.push(
+        db
+          .prepare(`UPDATE products SET quantity = quantity + ?, updated_at = ? WHERE id = ? AND store_id = ?`)
+          .bind(m.quantity, m.createdAt, m.productId, storeId)
+      );
+      stmts.push(insertMovement(db, m));
+    }
+    stmts.push(insertActivity(db, change.activity));
+    try {
+      await db.batch(stmts);
+    } catch (e) {
+      if (String((e as Error).message).includes("CHECK constraint")) {
+        throw new ValidationError({ items: "Stock changed while you were selling. Check the quantities and try again." });
+      }
+      throw e;
+    }
+    // Return stored rows: another device may have changed stock meanwhile.
+    const ids = new Set(change.products.map((p) => p.id));
+    const fresh = (await listProducts(db, storeId)).filter((p) => ids.has(p.id));
+    return { ...change, products: fresh };
+  }
+
+  if (sub === "movements" && !parts[4] && method === "POST") {
     const input = await readJson<MovementInput>(req);
     const product = await getProduct(db, storeId, String(input.productId ?? ""));
     return commitChange(db, applyMovement(product, input), "movement");

@@ -337,3 +337,111 @@ export function applyMovement(
     ),
   };
 }
+
+/* ---------------------- Multi-item sales and deliveries ---------------------- */
+
+export const MAX_BATCH_ITEMS = 200;
+
+export interface BatchInput {
+  type: "sale" | "restock";
+  items: { productId: string; quantity: number }[];
+  note?: string;
+}
+
+export interface BatchChange {
+  products: Product[];
+  movements: StockMovement[];
+  activity: Activity;
+  /** Sale value (selling price) or purchase cost (cost price). */
+  total: number;
+  units: number;
+}
+
+/**
+ * Record several sales or deliveries at once (a till basket, a supplier
+ * delivery). Validates everything first; nothing changes if any line is wrong.
+ */
+export function applyBatch(storeId: string, products: Product[], raw: BatchInput, now = new Date()): BatchChange {
+  if (raw?.type !== "sale" && raw?.type !== "restock") throw new ValidationError({ type: "Choose sale or restock" });
+  if (!Array.isArray(raw.items) || raw.items.length === 0) throw new ValidationError({ items: "Add at least one product" });
+  if (raw.items.length > MAX_BATCH_ITEMS) throw new ValidationError({ items: `At most ${MAX_BATCH_ITEMS} lines at a time` });
+
+  // Merge repeated products (scanning the same item twice).
+  const wanted = new Map<string, number>();
+  for (const it of raw.items) {
+    const q = Math.trunc(num(it?.quantity));
+    if (!Number.isFinite(q) || q <= 0) throw new ValidationError({ items: "Every quantity must be 1 or more" });
+    const id = String(it?.productId ?? "");
+    wanted.set(id, (wanted.get(id) ?? 0) + q);
+  }
+
+  const byId = new Map(products.map((p) => [p.id, p]));
+  const note = String(raw.note ?? "").trim().slice(0, 200);
+  const iso = now.toISOString();
+  const updated: Product[] = [];
+  const movements: StockMovement[] = [];
+  let total = 0;
+  let units = 0;
+
+  for (const [id, q] of wanted) {
+    const p = byId.get(id);
+    if (!p || p.storeId !== storeId) throw new ValidationError({ items: "A product in the list no longer exists" });
+    if (raw.type === "sale" && q > p.quantity) {
+      throw new ValidationError({ items: `Only ${p.quantity} × ${p.name} in stock` });
+    }
+    const delta = raw.type === "sale" ? -q : q;
+    const unitPrice = raw.type === "sale" ? p.sellingPrice : p.costPrice;
+    updated.push({ ...p, quantity: p.quantity + delta, updatedAt: iso });
+    movements.push({ id: uid(), storeId, productId: p.id, type: raw.type, quantity: delta, unitPrice, note, createdAt: iso });
+    total += q * unitPrice;
+    units += q;
+  }
+
+  const single = updated.length === 1 ? byId.get(updated[0].id)! : null;
+  const verb = raw.type === "sale" ? "Sold" : "Received";
+  const message = single
+    ? `${verb} ${units} × ${single.name} (${single.quantity} → ${updated[0].quantity})`
+    : `${verb} ${units} item${units === 1 ? "" : "s"} across ${updated.length} products`;
+
+  return {
+    products: updated,
+    movements,
+    activity: makeActivity(storeId, raw.type, single, `${message}${note ? ` · ${note}` : ""}`, now),
+    total: Math.round(total * 100) / 100,
+    units,
+  };
+}
+
+/* ------------------------------ Product import ------------------------------ */
+
+export const MAX_IMPORT_ROWS = 500;
+
+export interface ImportResult {
+  changes: ProductChange[];
+  /** Row number (1-based, as in the file after the header) → field errors. */
+  errors: { row: number; fields: Record<string, string> }[];
+}
+
+/**
+ * Validate a list of products to import. SKUs must be unique against the shop
+ * and within the file itself.
+ */
+export function prepareImport(storeId: string, rows: ProductInput[], existing: Product[], now = new Date()): ImportResult {
+  const changes: ProductChange[] = [];
+  const errors: ImportResult["errors"] = [];
+  const known = [...existing];
+  rows.slice(0, MAX_IMPORT_ROWS).forEach((row, i) => {
+    try {
+      const change = createProduct(storeId, row, known, now);
+      changes.push(change);
+      known.push(change.product);
+    } catch (e) {
+      if (e instanceof ValidationError) errors.push({ row: i + 1, fields: e.fields });
+      else throw e;
+    }
+  });
+  if (rows.length > MAX_IMPORT_ROWS) {
+    errors.push({ row: MAX_IMPORT_ROWS + 1, fields: { rows: `Only the first ${MAX_IMPORT_ROWS} rows can be imported at once` } });
+  }
+  return { changes, errors };
+}

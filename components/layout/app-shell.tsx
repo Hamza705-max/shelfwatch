@@ -1,7 +1,9 @@
 "use client";
 
 import { useState } from "react";
-import { Search, X } from "lucide-react";
+import Link from "next/link";
+import { usePathname } from "next/navigation";
+import { Search, ShoppingCart, X } from "lucide-react";
 import { LogoMark } from "./logo";
 import { GlobalSearch } from "./global-search";
 import { MobileNav } from "./mobile-nav";
@@ -10,6 +12,7 @@ import { NotificationsMenu, ProfileMenu, StoreSwitcher } from "./topbar-menus";
 
 export function AppShell({ children }: { children: React.ReactNode }) {
   const [mobileSearch, setMobileSearch] = useState(false);
+  const pathname = usePathname();
 
   return (
     <div className="flex min-h-dvh">
@@ -63,10 +66,19 @@ export function AppShell({ children }: { children: React.ReactNode }) {
 
         <main
           id="main"
-          className="mx-auto w-full max-w-[1400px] flex-1 px-4 pb-[calc(5rem+env(safe-area-inset-bottom))] pt-5 sm:px-6 lg:px-8 lg:pb-10 lg:pt-7"
+          className="mx-auto w-full max-w-[1400px] flex-1 px-4 pb-[calc(8.5rem+env(safe-area-inset-bottom))] pt-5 sm:px-6 lg:px-8 lg:pb-10 lg:pt-7"
         >
           {children}
         </main>
+        {/* Phones: one tap to the till from anywhere (except the till itself). */}
+        {pathname !== "/sell" && (
+          <Link
+            href="/sell"
+            className="fixed bottom-[calc(4.25rem+env(safe-area-inset-bottom))] right-4 z-40 flex h-12 items-center gap-2 rounded-full bg-primary px-5 text-sm font-semibold text-primary-foreground shadow-pop transition-colors hover:bg-primary-hover lg:hidden"
+          >
+            <ShoppingCart className="size-4" /> Sell
+          </Link>
+        )}
         <MobileNav />
       </div>
     </div>

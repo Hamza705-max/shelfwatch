@@ -17,7 +17,7 @@ import type {
   StoreInput,
   StoreSettings,
 } from "@/types";
-import type { ProductChange } from "@/lib/domain";
+import type { BatchChange, BatchInput, ProductChange } from "@/lib/domain";
 
 export interface InventoryRepository {
   readonly kind: "local" | "cloudflare";
@@ -29,6 +29,10 @@ export interface InventoryRepository {
   updateProduct(storeId: string, id: string, input: ProductInput): Promise<ProductChange>;
   deleteProducts(storeId: string, ids: string[]): Promise<void>;
   recordMovement(storeId: string, input: MovementInput): Promise<ProductChange>;
+  /** Several sales or deliveries at once; all succeed or none do. */
+  recordBatch(storeId: string, input: BatchInput): Promise<BatchChange>;
+  /** Add many products at once; all valid or none are added. */
+  importProducts(storeId: string, rows: ProductInput[]): Promise<{ imported: number }>;
   setAlertState(
     storeId: string,
     key: string,

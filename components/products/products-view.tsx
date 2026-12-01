@@ -15,6 +15,7 @@ import {
   PackagePlus,
   PackageSearch,
   ScanLine,
+  Upload,
   Pencil,
   Plus,
   Search,
@@ -24,6 +25,7 @@ import {
 } from "lucide-react";
 import { useInventory } from "@/context/inventory-context";
 import { BarcodeScannerDialog } from "@/components/inventory/barcode-scanner";
+import { ImportDialog } from "./import-dialog";
 import { PageHeader } from "@/components/layout/page-header";
 import { Button } from "@/components/ui/button";
 import { Card } from "@/components/ui/card";
@@ -97,6 +99,7 @@ export function ProductsView() {
   const [selected, setSelected] = useState<Set<string>>(new Set());
   const [confirmIds, setConfirmIds] = useState<string[] | null>(null);
   const [scanOpen, setScanOpen] = useState(false);
+  const [importOpen, setImportOpen] = useState(false);
 
   // Keep the search box in sync when the URL changes (e.g. from global search).
   const qParam = params.get("q") ?? "";
@@ -188,6 +191,9 @@ export function ProductsView() {
             <Button variant="outline" onClick={() => exportCsv()} disabled={products.length === 0}>
               <Download /> Export
             </Button>
+            <Button variant="outline" onClick={() => setImportOpen(true)}>
+              <Upload /> Import
+            </Button>
             <Button variant="outline" onClick={() => setScanOpen(true)}>
               <ScanLine /> Scan
             </Button>
@@ -197,6 +203,7 @@ export function ProductsView() {
           </>
         }
       />
+      <ImportDialog open={importOpen} onOpenChange={setImportOpen} />
       <BarcodeScannerDialog
         open={scanOpen}
         onOpenChange={setScanOpen}
@@ -278,6 +285,7 @@ export function ProductsView() {
               action={
                 <>
                   <Button onClick={() => openProductForm()}><Plus /> Add product</Button>
+                  <Button variant="outline" onClick={() => setImportOpen(true)}><Upload /> Import from a spreadsheet</Button>
                   <Button variant="outline" onClick={() => loadDemoData().catch(() => {})}>Load demo data</Button>
                 </>
               }

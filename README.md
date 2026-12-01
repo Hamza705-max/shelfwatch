@@ -14,9 +14,10 @@ restocking forecasts based on your real sales history.
 | **Products** | Search, category/status filters, sortable table, bulk export/delete, add/edit with validation, product photos (camera or upload), barcode scanning (find or add a product; names and photos looked up in Open Food Facts), detail panel with forecast and stock history |
 | **Alerts** | Out of stock, critical, predicted stockouts, low stock, overstock and unusual sales, ranked by urgency, with restock / resolve / dismiss |
 | **Analytics** | Sales (revenue, units, profit, trends vs previous period), inventory (value, turnover, dead stock, categories), forecast (stockouts in 7/14/30 days, purchase plan and spend) |
+| **Sell** | Quick checkout: scan (camera or handheld scanner) or tap best-sellers into a basket, then record the whole sale at once |
 | **Settings** | Store profile, forecasting rules, notification preferences, account, data and sync |
 
-Also: accounts (sign up, sign in, shop setup, change password, delete account; each account sees only its own shops), a first-run setup guide, installable on phones (Add to Home screen), privacy policy and terms pages, multiple stores, global product search (Ctrl K), notification menu, dark mode, CSV export.
+Also: supplier order lists (grouped by supplier, share on WhatsApp or copy, mark as received to restock), CSV product import with a row-by-row preview, accounts (sign up, sign in, shop setup, change password, delete account; each account sees only its own shops), a first-run setup guide, installable on phones (Add to Home screen), privacy policy and terms pages, multiple stores, global product search (Ctrl K), notification menu, dark mode, CSV export.
 
 Security: hashed passwords, HttpOnly session cookies, rate limits on sign-up/sign-in/uploads, fair-use caps, cross-site request protection, and security headers (CSP, HSTS, frame blocking). See [worker/README.md](worker/README.md#accounts-and-security).
 
